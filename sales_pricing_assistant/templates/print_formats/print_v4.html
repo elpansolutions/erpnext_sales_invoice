@@ -73,7 +73,8 @@ customer.mobile_no else '-') %}
 {# Infer global invoice tax rate percentage as ultimate fallback #}
 {% set doc_tax_rate_var = namespace(val=0.0) %}
 {% if (doc.net_total or 0.0)|abs > 0 and (doc.total_taxes_and_charges or 0.0)|abs > 0 %}
-{% set doc_tax_rate_var.val = (((doc.total_taxes_and_charges | float | abs) / (doc.net_total | float | abs)) * 100.0) | round(2) %}
+{% set doc_tax_rate_var.val = (((doc.total_taxes_and_charges | float | abs) / (doc.net_total | float | abs)) * 100.0) |
+round(2) %}
 {% endif %}
 
 {% for item in doc.items %}
@@ -97,7 +98,8 @@ customer.mobile_no else '-') %}
 {% set item_rate_var.val = item.gst_rate | float %}
 {% elif item.tax_rate and (item.tax_rate | float) > 0 %}
 {% set item_rate_var.val = item.tax_rate | float %}
-{% elif doc_tax_rate_var.val > 0.0 and (doc.items|length == 1 or ((item.amount or 0.0)|abs) == ((doc.net_total or 0.0)|abs)) %}
+{% elif doc_tax_rate_var.val > 0.0 and (doc.items|length == 1 or ((item.amount or 0.0)|abs) == ((doc.net_total or
+0.0)|abs)) %}
 {% set item_rate_var.val = doc_tax_rate_var.val %}
 {% endif %}
 
@@ -160,7 +162,16 @@ doc.company_gstin[:2]) %}
     @media print {
         @page {
             size: A4 landscape !important;
-            margin: 5mm 6mm 5mm 6mm !important;
+            margin: 5mm 6mm 7mm 6mm !important;
+
+            @bottom-right {
+                content: "Page " counter(page) " of " counter(pages);
+                font-family: Arial, Helvetica, sans-serif;
+                font-size: 7.5px;
+                color: #333;
+                vertical-align: top;
+                padding-top: 1px;
+            }
         }
 
         html,
@@ -198,7 +209,8 @@ doc.company_gstin[:2]) %}
             min-height: 0 !important;
             display: block !important;
             box-sizing: border-box !important;
-            border: 1px solid #000 !important;
+            border: 1.5px solid #000 !important;
+            background: #fff !important;
             page-break-inside: auto !important;
             page-break-after: auto !important;
         }
@@ -219,8 +231,14 @@ doc.company_gstin[:2]) %}
 
         .footer-container {
             margin-top: 0 !important;
-            page-break-inside: avoid !important;
+            page-break-inside: auto !important;
             page-break-before: auto !important;
+            display: block !important;
+            width: 100% !important;
+        }
+
+        .bottom-keep-together {
+            page-break-inside: avoid !important;
             display: block !important;
             width: 100% !important;
         }
@@ -262,22 +280,22 @@ doc.company_gstin[:2]) %}
         max-width: 100% !important;
         min-height: auto;
         margin: 0 auto;
-        background: #fff;
+        background: #fff !important;
         color: #000;
         font-size: 9.5px;
         line-height: 1.25;
-        border: 1px solid #000 !important;
+        border: 1.5px solid #000 !important;
         display: block;
         box-sizing: border-box !important;
     }
 
-    /* FORCE UNIFORM PURE BLACK COLOR ON ALL CELLS AND BORDERS */
-    .invoice-container,
+    /* FORCE UNIFORM PURE BLACK COLOR ON ALL CELLS AND BORDERS; TRANSPARENT CELL BG PREVENTS OVERPAINTING BORDERS */
     .invoice-container *,
     .invoice-container table,
     .invoice-container th,
     .invoice-container td {
         border-color: #000 !important;
+        background-color: transparent !important;
     }
 
     /* Common Borders & Utility */
@@ -323,9 +341,9 @@ doc.company_gstin[:2]) %}
         font-size: 13px;
         font-weight: bold;
         padding: 2.5px 0;
-        background: #fff;
+        background: transparent;
         color: #000;
-        border-bottom: 1px solid #000;
+        border-bottom: 1pt solid #000 !important;
         letter-spacing: 1.5px;
         width: 100%;
         box-sizing: border-box;
@@ -338,13 +356,13 @@ doc.company_gstin[:2]) %}
         table-layout: fixed !important;
         margin: 0 !important;
         padding: 0 !important;
-        border: none !important;
     }
 
     .grid-table td {
         padding: 2.5px 5px !important;
-        border: 1px solid #000 !important;
+        border: 1pt solid #000 !important;
         border-top: none !important;
+        border-bottom: 1pt solid #000 !important;
         vertical-align: top;
         font-size: 9.5px;
         line-height: 1.25;
@@ -356,7 +374,7 @@ doc.company_gstin[:2]) %}
     }
 
     .grid-table tr td:last-child {
-        border-right: 1px solid #000 !important;
+        border-right: none !important;
     }
 
     .company-name-title {
@@ -417,16 +435,15 @@ doc.company_gstin[:2]) %}
         table-layout: fixed !important;
         margin: 0 !important;
         padding: 0 !important;
-        border: none !important;
     }
 
     .items-table th {
-        background: #fff;
+        background: transparent;
         color: #000;
         font-weight: bold;
         text-align: center;
         padding: 2.5px 2px !important;
-        border: 1px solid #000 !important;
+        border: 1pt solid #000 !important;
         border-top: none !important;
         font-size: 9.5px;
         line-height: 1.15;
@@ -437,7 +454,7 @@ doc.company_gstin[:2]) %}
 
     .items-table td {
         padding: 2.5px 3px !important;
-        border: 1px solid #000 !important;
+        border: 1pt solid #000 !important;
         font-size: 10px;
         line-height: 1.2;
         vertical-align: middle;
@@ -456,7 +473,7 @@ doc.company_gstin[:2]) %}
 
     .items-table th:last-child,
     .items-table td:last-child {
-        border-right: 1px solid #000 !important;
+        border-right: none !important;
     }
 
     .empty-row td {
@@ -464,8 +481,8 @@ doc.company_gstin[:2]) %}
         padding: 0 3px !important;
         border-top: none !important;
         border-bottom: none !important;
-        border-left: 1px solid #000 !important;
-        border-right: 1px solid #000 !important;
+        border-left: 1pt solid #000 !important;
+        border-right: 1pt solid #000 !important;
     }
 
     .empty-row td:first-child {
@@ -473,7 +490,7 @@ doc.company_gstin[:2]) %}
     }
 
     .empty-row td:last-child {
-        border-right: 1px solid #000 !important;
+        border-right: none !important;
     }
 
     .items-table tr.last-item-row td {
@@ -482,7 +499,7 @@ doc.company_gstin[:2]) %}
 
     .items-table tr:last-child td,
     .items-table tr.empty-row:last-child td {
-        border-bottom: 1px solid #000 !important;
+        border-bottom: 1pt solid #000 !important;
     }
 
     /* FOOTER CONTAINER */
@@ -490,29 +507,42 @@ doc.company_gstin[:2]) %}
         margin-top: 0;
         width: 100%;
         display: block;
+        page-break-inside: auto;
+    }
+
+    .bottom-keep-together {
+        width: 100%;
+        display: block;
         page-break-inside: avoid;
     }
 
-    /* Summary Table */
+    /* Summary & Amount in Words Unified Table */
     .summary-table {
         width: 100% !important;
         border-collapse: collapse !important;
         table-layout: fixed !important;
         margin: 0 !important;
         padding: 0 !important;
-        border: none !important;
     }
 
     .summary-table td {
         padding: 2.5px 6px !important;
         font-weight: bold;
-        background: #fff;
+        background: transparent;
         color: #000;
-        border: 1px solid #000 !important;
+        border: 1pt solid #000 !important;
         border-top: none !important;
         font-size: 10px;
         line-height: 1.2;
         box-sizing: border-box;
+    }
+
+    .summary-table td.words-cell {
+        font-weight: normal;
+        font-size: 9.5px;
+        text-align: left;
+        border-top: 1pt solid #000 !important;
+        border-bottom: 1pt solid #000 !important;
     }
 
     .summary-table td:first-child {
@@ -520,30 +550,7 @@ doc.company_gstin[:2]) %}
     }
 
     .summary-table td:last-child {
-        border-right: 1px solid #000 !important;
-    }
-
-    /* Words Table */
-    .words-table {
-        width: 100% !important;
-        border-collapse: collapse !important;
-        table-layout: fixed !important;
-        margin: 0 !important;
-        padding: 0 !important;
-        border: none !important;
-    }
-
-    .words-table td {
-        padding: 2.5px 6px !important;
-        border: 1px solid #000 !important;
-        border-top: none !important;
-        border-left: none !important;
-        border-right: 1px solid #000 !important;
-        font-size: 9.5px;
-        background: #fff;
-        color: #000;
-        line-height: 1.2;
-        box-sizing: border-box;
+        border-right: none !important;
     }
 
     /* Bottom Section Grid */
@@ -553,7 +560,6 @@ doc.company_gstin[:2]) %}
         table-layout: fixed !important;
         margin: 0 !important;
         padding: 0 !important;
-        border: none !important;
         page-break-inside: avoid !important;
     }
 
@@ -562,18 +568,18 @@ doc.company_gstin[:2]) %}
         vertical-align: top !important;
         padding: 0 !important;
         margin: 0 !important;
-        border: 1px solid #000 !important;
+        border: 1pt solid #000 !important;
         border-top: none !important;
         border-bottom: none !important;
         box-sizing: border-box;
     }
 
-    .bottom-section tr > td:first-child {
+    .bottom-section tr>td:first-child {
         border-left: none !important;
     }
 
-    .bottom-section tr > td:last-child {
-        border-right: 1px solid #000 !important;
+    .bottom-section tr>td:last-child {
+        border-right: none !important;
     }
 
     .sub-table {
@@ -582,19 +588,27 @@ doc.company_gstin[:2]) %}
         table-layout: fixed !important;
         margin: 0 !important;
         padding: 0 !important;
-        border: none !important;
     }
 
     .sub-table th,
     .sub-table td {
         padding: 1.5px 3.5px !important;
-        border: 1px solid #000 !important;
+        border: 1pt solid #000 !important;
         border-top: none !important;
         font-size: 8.5px;
         line-height: 1.15;
-        background: #fff;
+        background: transparent;
         color: #000;
         box-sizing: border-box;
+    }
+
+    .sub-table tr.breakup-title-row th {
+        font-size: 9px;
+        padding: 2px 0 !important;
+        text-align: center;
+        border-left: none !important;
+        border-right: none !important;
+        border-bottom: 1pt solid #000 !important;
     }
 
     .sub-table th:first-child,
@@ -608,7 +622,7 @@ doc.company_gstin[:2]) %}
     }
 
     .sub-table th {
-        background: #fff;
+        background: transparent;
         color: #000;
         font-weight: bold;
     }
@@ -620,16 +634,15 @@ doc.company_gstin[:2]) %}
         table-layout: fixed !important;
         margin: 0 !important;
         padding: 0 !important;
-        border: none !important;
     }
 
     .totals-table td {
         padding: 1.5px 5px !important;
-        border: 1px solid #000 !important;
+        border: 1pt solid #000 !important;
         border-top: none !important;
         font-size: 8.5px;
         line-height: 1.15;
-        background: #fff;
+        background: transparent;
         color: #000;
         box-sizing: border-box;
     }
@@ -639,7 +652,7 @@ doc.company_gstin[:2]) %}
     }
 
     .totals-table td:last-child {
-        border-right: 1px solid #000 !important;
+        border-right: none !important;
     }
 
     /* TERMS, BANK DETAILS & REMARKS BLOCK */
@@ -647,9 +660,10 @@ doc.company_gstin[:2]) %}
         padding: 2.5px 5px !important;
         font-size: 8px;
         line-height: 1.25;
-        background: #fff;
+        background: transparent;
         color: #000;
-        border-bottom: 1px solid #000 !important;
+        border-top: none !important;
+        border-bottom: 1pt solid #000 !important;
         width: 100%;
         box-sizing: border-box;
     }
@@ -658,8 +672,9 @@ doc.company_gstin[:2]) %}
         font-size: 8.5px;
         line-height: 1.25;
         padding: 2.5px 5px !important;
-        background: #fff;
+        background: transparent;
         color: #000;
+        border-top: none !important;
         width: 100%;
         box-sizing: border-box;
     }
@@ -672,11 +687,11 @@ doc.company_gstin[:2]) %}
         text-align: center;
         font-size: 7.5px;
         padding: 1.5px 3px !important;
-        border-top: 1px solid #000 !important;
+        border-top: 1pt solid #000 !important;
         border-bottom: none !important;
         border-left: none !important;
-        border-right: 1px solid #000 !important;
-        background: #fff;
+        border-right: none !important;
+        background: transparent;
         color: #222;
         letter-spacing: 0.3px;
         width: 100%;
@@ -693,7 +708,7 @@ doc.company_gstin[:2]) %}
         position: relative;
         box-sizing: border-box;
         width: 100%;
-        border-right: 1px solid #000 !important;
+        border-right: none !important;
     }
 
     .sign-seal-wrapper {
@@ -722,20 +737,10 @@ doc.company_gstin[:2]) %}
         z-index: 5;
     }
 
-    /* ENSURE SOLID DARK BORDER DOWN THE ENTIRE RIGHT EDGE MATCHING LEFT BORDER */
-    .invoice-container,
-    .invoice-container .grid-table tr > td:last-child,
-    .invoice-container .items-table th:last-child,
-    .invoice-container .items-table td:last-child,
-    .invoice-container .empty-row td:last-child,
-    .invoice-container .summary-table td:last-child,
-    .invoice-container .words-table td,
-    .invoice-container .bottom-section tr > td:last-child,
-    .invoice-container .totals-table td:last-child,
-    .invoice-container .signatory-box,
-    .invoice-container .footer-branding-bar {
-        border-right: 1px solid #000 !important;
-        border-right-color: #000 !important;
+    /* ENSURE SOLID DARK OUTER BORDER */
+    .invoice-container {
+        border: 1.5px solid #000 !important;
+        border-color: #000 !important;
     }
 </style>
 
@@ -917,409 +922,443 @@ doc.company_gstin[:2]) %}
     <div class="items-table-container">
         <table class="items-table">
             <thead>
-            <tr>
-                <th style="width: 3.5%;" class="no-wrap">Sr.<br>No.</th>
-                <th style="width: 6.0%;" class="no-wrap">HSN/SAC</th>
-                <th style="width: 7.0%;" class="no-wrap">Material<br>Code</th>
-                <th style="width: 21.5%; text-align: left; padding-left: 4px;">Description of Goods / Services</th>
-                <th style="width: 8.5%;" class="no-wrap">Batch No.</th>
-                <th style="width: 5.0%;" class="no-wrap">Expiry<br>Date</th>
-                <th style="width: 3.5%;" class="no-wrap">UOM</th>
-                <th style="width: 4.5%;" class="no-wrap">QTY</th>
-                <th style="width: 3.5%;" class="no-wrap">FREE</th>
-                <th style="width: 6.0%;" class="no-wrap">MRP</th>
-                <th style="width: 6.5%;" class="no-wrap">Rate</th>
-                <th style="width: 4.0%;" class="no-wrap">Disc. %</th>
-                <th style="width: 7.5%;" class="no-wrap">Taxable<br>Amt</th>
-                <th style="width: 5.0%;" class="no-wrap">GST %</th>
-                <th style="width: 8.0%;" class="no-wrap">Final Price</th>
-            </tr>
-        </thead>
-        <tbody>
-            {# Dynamic Blank Rows: only pad up to what fits on Page 1 alongside the footer, accounting for wrapped item lines #}
-            {% set num_tax_rows = tax_breakup|length + (1 if tax_breakup|length > 1 else 0) %}
-            {% set extra_bottom_rows = (num_tax_rows - 1) if num_tax_rows > 1 else 0 %}
-            {% set target_total_rows = 12 - extra_bottom_rows %}
-            {% set used_units = namespace(val=0.0) %}
-            {% for _item in doc.items %}
-            {% set _name_len = (_item.item_name or '')|length %}
-            {% set _extra_lines = ((_name_len - 1) // 30) if _name_len > 30 else 0 %}
-            {% set _has_desc = 1 if (_item.description and _item.description != _item.item_name) else 0 %}
-            {% set _has_serial = 1 if (_item.serial_no or _item.serial_and_batch_bundle) else 0 %}
-            {% set used_units.val = used_units.val + 1.0 + ((_extra_lines + _has_desc + _has_serial) * 0.6) %}
-            {% endfor %}
-            {% set remaining_rows = (target_total_rows - used_units.val) | int %}
-            {% set pad_rows = remaining_rows if remaining_rows > 0 else 0 %}
-            {% for item in doc.items %}
-            {# Determine Exact Item GST Rate % from Item Row Fields #}
-            {% set item_rate_var = namespace(val=0.0) %}
-            {% set direct_item_tax = (item.cgst_rate or 0.0) + (item.sgst_rate or 0.0) + (item.igst_rate or 0.0) %}
-            {% if direct_item_tax > 0.0 %}
-            {% set item_rate_var.val = direct_item_tax %}
-            {% elif item.gst_rate and (item.gst_rate | float) > 0 %}
-            {% set item_rate_var.val = item.gst_rate | float %}
-            {% elif item.tax_rate and (item.tax_rate | float) > 0 %}
-            {% set item_rate_var.val = item.tax_rate | float %}
-            {% elif doc_tax_rate_var.val > 0.0 and (doc.items|length == 1 or ((item.amount or 0.0)|abs) == ((doc.net_total or 0.0)|abs)) %}
-            {% set item_rate_var.val = doc_tax_rate_var.val %}
-            {% endif %}
-
-            {% set item_tax_rate = item_rate_var.val %}
-            {% set item_taxable = (item.amount or 0.0) | abs %}
-            {% set item_gst = (item_taxable * item_tax_rate / 100.0) if item_tax_rate else 0.0 %}
-            {% set item_final_price = item_taxable + item_gst %}
-
-            {# Determine Item MRP accurately from row (custom_mrp / custom_custom_mrp / mrp) or Batch Master #}
-            {% set item_mrp_var = namespace(val=0.0) %}
-            {% if item.custom_mrp and (item.custom_mrp | float) > 0 %}
-            {% set item_mrp_var.val = item.custom_mrp | float %}
-            {% elif item.custom_custom_mrp and (item.custom_custom_mrp | float) > 0 %}
-            {% set item_mrp_var.val = item.custom_custom_mrp | float %}
-            {% elif item.mrp and (item.mrp | float) > 0 %}
-            {% set item_mrp_var.val = item.mrp | float %}
-            {% elif item.batch_no and frappe.db.exists("Batch", item.batch_no) %}
-            {% set b_doc = frappe.get_cached_doc("Batch", item.batch_no) %}
-            {% if b_doc %}
-            {% set item_mrp_var.val = (b_doc.get("custom_custom_mrp") or b_doc.get("custom_mrp") or b_doc.get("mrp") or
-            0.0) | float %}
-            {% endif %}
-            {% endif %}
-
-            {# Serial Number Extraction (Handles item.serial_no, newline/comma lists, ERPNext v15+ Serial & Batch
-            Bundle, and linked Delivery Note) #}
-            {% set item_serials = [] %}
-            {% if item.serial_no %}
-            {% for s in (item.serial_no | string).replace('\r', '').split('\n') %}
-            {% for s_item in s.split(',') %}
-            {% if s_item | trim %}
-            {% set _ = item_serials.append(s_item | trim) %}
-            {% endif %}
-            {% endfor %}
-            {% endfor %}
-            {% elif item.serial_and_batch_bundle %}
-            {% set bundle_entries = frappe.get_all("Serial and Batch Entry", filters={"parent":
-            item.serial_and_batch_bundle}, fields=["serial_no"]) %}
-            {% for entry in bundle_entries %}
-            {% if entry.serial_no %}
-            {% set _ = item_serials.append(entry.serial_no | string | trim) %}
-            {% endif %}
-            {% endfor %}
-            {% elif item.dn_detail or item.delivery_note %}
-            {% set dn_item = frappe.get_cached_doc("Delivery Note Item", item.dn_detail) if (item.dn_detail and
-            frappe.db.exists("Delivery Note Item", item.dn_detail)) else None %}
-            {% if dn_item and dn_item.serial_no %}
-            {% for s in (dn_item.serial_no | string).replace('\r', '').split('\n') %}
-            {% for s_item in s.split(',') %}
-            {% if s_item | trim %}
-            {% set _ = item_serials.append(s_item | trim) %}
-            {% endif %}
-            {% endfor %}
-            {% endfor %}
-            {% elif dn_item and dn_item.get("serial_and_batch_bundle") %}
-            {% set dn_bundle_entries = frappe.get_all("Serial and Batch Entry", filters={"parent":
-            dn_item.serial_and_batch_bundle}, fields=["serial_no"]) %}
-            {% for entry in dn_bundle_entries %}
-            {% if entry.serial_no %}
-            {% set _ = item_serials.append(entry.serial_no | string | trim) %}
-            {% endif %}
-            {% endfor %}
-            {% endif %}
-            {% endif %}
-
-            <tr class="item-row{% if loop.last and pad_rows > 0 %} last-item-row{% endif %}">
-                <td class="text-center no-wrap">{{ loop.index }}</td>
-                <td class="text-center bold no-wrap">{{ item.gst_hsn_code or item.hsn_sac or '' }}</td>
-                <td class="text-center bold no-wrap">{{ item.item_code }}</td>
-                <td>
-                    <div class="bold" style="font-size: 10.5px;">{{ item.item_name }}</div>
-                    {% if item_serials %}
-                    <div style="font-size: 8.5px; color: #000; margin-left: 2px; font-weight: bold; margin-top: 1px;">
-                        Serial: {{ item_serials | join(', ') }}
-                    </div>
-                    {% endif %}
-                    {% if item.description and item.description != item.item_name %}
-                    <div style="font-size: 8.5px; color: #333; margin-left: 2px;">{{
-                        item.description|striptags|truncate(65) }}</div>
-                    {% endif %}
-                </td>
-                <td class="text-center no-wrap" style="font-size: 9.5px;">{{ item.custom_batch_id_all or item.batch_no
-                    or '-' }}</td>
-                <td class="text-center no-wrap" style="font-size: 9.5px;">
-                    {% if item.custom_expiry %}
-                    {{ frappe.utils.getdate(item.custom_expiry).strftime('%m-%Y') if (item.custom_expiry|string|length
-                    >= 8 and frappe.utils.getdate(item.custom_expiry)) else item.custom_expiry }}
-                    {% elif item.expiry_date %}
-                    {{ frappe.utils.getdate(item.expiry_date).strftime('%m-%Y') }}
-                    {% else %}
-                    -
-                    {% endif %}
-                </td>
-                <td class="text-center no-wrap" style="font-size: 9.5px;">{{ item.uom or item.stock_uom or 'NOS' }}</td>
-                {% set item_free = ((item.custom_free_qty or 0.0) | float) | abs %}
-                {% if not item_free and item.is_free_item %}
-                {% set item_free = ((item.qty or 0.0) | float) | abs %}
+                <tr>
+                    <th style="width: 3.5%;" class="no-wrap">Sr.<br>No.</th>
+                    <th style="width: 6.0%;" class="no-wrap">HSN/SAC</th>
+                    <th style="width: 7.0%;" class="no-wrap">Material<br>Code</th>
+                    <th style="width: 21.5%; text-align: left; padding-left: 4px;">Description of Goods / Services</th>
+                    <th style="width: 8.5%;" class="no-wrap">Batch No.</th>
+                    <th style="width: 5.0%;" class="no-wrap">Expiry<br>Date</th>
+                    <th style="width: 3.5%;" class="no-wrap">UOM</th>
+                    <th style="width: 4.5%;" class="no-wrap">QTY</th>
+                    <th style="width: 3.5%;" class="no-wrap">FREE</th>
+                    <th style="width: 6.0%;" class="no-wrap">MRP</th>
+                    <th style="width: 6.5%;" class="no-wrap">Rate</th>
+                    <th style="width: 4.0%;" class="no-wrap">Disc. %</th>
+                    <th style="width: 7.5%;" class="no-wrap">Taxable<br>Amt</th>
+                    <th style="width: 5.0%;" class="no-wrap">GST %</th>
+                    <th style="width: 8.0%;" class="no-wrap">Final Price</th>
+                </tr>
+            </thead>
+            <tbody>
+                {# Dynamic Blank Rows: only pad up to what fits on Page 1 alongside the footer, accounting for wrapped
+                item lines #}
+                {% set num_tax_rows = tax_breakup|length + (1 if tax_breakup|length > 1 else 0) %}
+                {% set extra_bottom_rows = (num_tax_rows - 1) if num_tax_rows > 1 else 0 %}
+                {% set target_total_rows = 12 - extra_bottom_rows %}
+                {% set used_units = namespace(val=0.0) %}
+                {% for _item in doc.items %}
+                {% set _name_len = (_item.item_name or '')|length %}
+                {% set _extra_lines = ((_name_len - 1) // 30) if _name_len > 30 else 0 %}
+                {% set _has_desc = 1 if (_item.description and _item.description != _item.item_name) else 0 %}
+                {% set _has_serial = 1 if (_item.serial_no or _item.serial_and_batch_bundle) else 0 %}
+                {% set used_units.val = used_units.val + 1.0 + ((_extra_lines + _has_desc + _has_serial) * 0.6) %}
+                {% endfor %}
+                {% set remaining_rows = (target_total_rows - used_units.val) | int %}
+                {% set pad_rows = remaining_rows if remaining_rows > 0 else 0 %}
+                {% for item in doc.items %}
+                {# Determine Exact Item GST Rate % from Item Row Fields #}
+                {% set item_rate_var = namespace(val=0.0) %}
+                {% set direct_item_tax = (item.cgst_rate or 0.0) + (item.sgst_rate or 0.0) + (item.igst_rate or 0.0) %}
+                {% if direct_item_tax > 0.0 %}
+                {% set item_rate_var.val = direct_item_tax %}
+                {% elif item.gst_rate and (item.gst_rate | float) > 0 %}
+                {% set item_rate_var.val = item.gst_rate | float %}
+                {% elif item.tax_rate and (item.tax_rate | float) > 0 %}
+                {% set item_rate_var.val = item.tax_rate | float %}
+                {% elif doc_tax_rate_var.val > 0.0 and (doc.items|length == 1 or ((item.amount or 0.0)|abs) ==
+                ((doc.net_total or 0.0)|abs)) %}
+                {% set item_rate_var.val = doc_tax_rate_var.val %}
                 {% endif %}
-                {% set item_billed = ((item.custom_billed_qty if item.custom_billed_qty is not none else (0 if
-                item.is_free_item else item.qty)) or 0) | abs %}
-                {% set item_display_qty = (item.qty or 0) | abs %}
-                <td class="text-center bold no-wrap" style="font-size: 11px;">
-                    {% if item.is_free_item and not item_billed %}
-                    -
-                    {% else %}
-                    {{ item_display_qty | int if (item.qty and item_display_qty == item_display_qty|int) else item_display_qty }}
-                    {% endif %}
-                </td>
-                <td class="text-center bold no-wrap" style="font-size: 10px;">
-                    {% if item_free > 0 %}
-                    {{ item_free | int if item_free == item_free|int else "%.1f"|format(item_free) }}
-                    {% else %}
-                    -
-                    {% endif %}
-                </td>
-                <td class="text-right no-wrap" style="font-size: 10px;">{{ "%.2f"|format(item_mrp_var.val or 0.0) if item_mrp_var.val > 0 else
-                    '-' }}</td>
-                {% set item_disc_val = ((item.discount_percentage or 0.0) | float) | abs %}
-                {% set item_disc_amt = ((item.discount_amount or 0.0) | float) | abs %}
-                {% set item_orig_rate_var = namespace(val=(item.rate or 0.0) | abs) %}
-                {% if item_disc_val > 0.0 or item_disc_amt > 0.0 %}
-                {% if item.rate_with_margin and ((item.rate_with_margin | float) | abs) > item_orig_rate_var.val %}
-                {% set item_orig_rate_var.val = (item.rate_with_margin | float) | abs %}
-                {% elif item.price_list_rate and ((item.price_list_rate | float) | abs) > item_orig_rate_var.val %}
-                {% set item_orig_rate_var.val = (item.price_list_rate | float) | abs %}
+
+                {% set item_tax_rate = item_rate_var.val %}
+                {% set item_taxable = (item.amount or 0.0) | abs %}
+                {% set item_gst = (item_taxable * item_tax_rate / 100.0) if item_tax_rate else 0.0 %}
+                {% set item_final_price = item_taxable + item_gst %}
+
+                {# Determine Item MRP accurately from row (custom_mrp / custom_custom_mrp / mrp) or Batch Master #}
+                {% set item_mrp_var = namespace(val=0.0) %}
+                {% if item.custom_mrp and (item.custom_mrp | float) > 0 %}
+                {% set item_mrp_var.val = item.custom_mrp | float %}
+                {% elif item.custom_custom_mrp and (item.custom_custom_mrp | float) > 0 %}
+                {% set item_mrp_var.val = item.custom_custom_mrp | float %}
+                {% elif item.mrp and (item.mrp | float) > 0 %}
+                {% set item_mrp_var.val = item.mrp | float %}
+                {% elif item.batch_no and frappe.db.exists("Batch", item.batch_no) %}
+                {% set b_doc = frappe.get_cached_doc("Batch", item.batch_no) %}
+                {% if b_doc %}
+                {% set item_mrp_var.val = (b_doc.get("custom_custom_mrp") or b_doc.get("custom_mrp") or b_doc.get("mrp")
+                or
+                0.0) | float %}
                 {% endif %}
                 {% endif %}
-                <td class="text-right bold no-wrap" style="font-size: 10.5px;">{{ "%.2f"|format(item_orig_rate_var.val) }}</td>
-                <td class="text-center no-wrap" style="font-size: 9.5px;">
-                    {% if item_disc_val > 0.0 %}
-                    {{ item_disc_val | int if item_disc_val == item_disc_val|int else "%.1f"|format(item_disc_val) }}%
-                    {% elif item_disc_amt > 0.0 %}
-                    ₹{{ "%.2f"|format(item_disc_amt) }}
-                    {% else %}
-                    -
+
+                {# Serial Number Extraction (Handles item.serial_no, newline/comma lists, ERPNext v15+ Serial & Batch
+                Bundle, and linked Delivery Note) #}
+                {% set item_serials = [] %}
+                {% if item.serial_no %}
+                {% for s in (item.serial_no | string).replace('\r', '').split('\n') %}
+                {% for s_item in s.split(',') %}
+                {% if s_item | trim %}
+                {% set _ = item_serials.append(s_item | trim) %}
+                {% endif %}
+                {% endfor %}
+                {% endfor %}
+                {% elif item.serial_and_batch_bundle %}
+                {% set bundle_entries = frappe.get_all("Serial and Batch Entry", filters={"parent":
+                item.serial_and_batch_bundle}, fields=["serial_no"]) %}
+                {% for entry in bundle_entries %}
+                {% if entry.serial_no %}
+                {% set _ = item_serials.append(entry.serial_no | string | trim) %}
+                {% endif %}
+                {% endfor %}
+                {% elif item.dn_detail or item.delivery_note %}
+                {% set dn_item = frappe.get_cached_doc("Delivery Note Item", item.dn_detail) if (item.dn_detail and
+                frappe.db.exists("Delivery Note Item", item.dn_detail)) else None %}
+                {% if dn_item and dn_item.serial_no %}
+                {% for s in (dn_item.serial_no | string).replace('\r', '').split('\n') %}
+                {% for s_item in s.split(',') %}
+                {% if s_item | trim %}
+                {% set _ = item_serials.append(s_item | trim) %}
+                {% endif %}
+                {% endfor %}
+                {% endfor %}
+                {% elif dn_item and dn_item.get("serial_and_batch_bundle") %}
+                {% set dn_bundle_entries = frappe.get_all("Serial and Batch Entry", filters={"parent":
+                dn_item.serial_and_batch_bundle}, fields=["serial_no"]) %}
+                {% for entry in dn_bundle_entries %}
+                {% if entry.serial_no %}
+                {% set _ = item_serials.append(entry.serial_no | string | trim) %}
+                {% endif %}
+                {% endfor %}
+                {% endif %}
+                {% endif %}
+
+                <tr class="item-row{% if loop.last and pad_rows > 0 %} last-item-row{% endif %}">
+                    <td class="text-center no-wrap">{{ loop.index }}</td>
+                    <td class="text-center bold no-wrap">{{ item.gst_hsn_code or item.hsn_sac or '' }}</td>
+                    <td class="text-center bold no-wrap">{{ item.item_code }}</td>
+                    <td>
+                        <div class="bold" style="font-size: 10.5px;">{{ item.item_name }}</div>
+                        {% if item_serials %}
+                        <div
+                            style="font-size: 8.5px; color: #000; margin-left: 2px; font-weight: bold; margin-top: 1px;">
+                            Serial: {{ item_serials | join(', ') }}
+                        </div>
+                        {% endif %}
+                        {% if item.description and item.description != item.item_name %}
+                        <div style="font-size: 8.5px; color: #333; margin-left: 2px;">{{
+                            item.description|striptags|truncate(65) }}</div>
+                        {% endif %}
+                    </td>
+                    <td class="text-center no-wrap" style="font-size: 9.5px;">{{ item.custom_batch_id_all or
+                        item.batch_no
+                        or '-' }}</td>
+                    <td class="text-center no-wrap" style="font-size: 9.5px;">
+                        {% if item.custom_expiry %}
+                        {{ frappe.utils.getdate(item.custom_expiry).strftime('%m-%Y') if
+                        (item.custom_expiry|string|length
+                        >= 8 and frappe.utils.getdate(item.custom_expiry)) else item.custom_expiry }}
+                        {% elif item.expiry_date %}
+                        {{ frappe.utils.getdate(item.expiry_date).strftime('%m-%Y') }}
+                        {% else %}
+                        -
+                        {% endif %}
+                    </td>
+                    <td class="text-center no-wrap" style="font-size: 9.5px;">{{ item.uom or item.stock_uom or 'NOS' }}
+                    </td>
+                    {% set item_free = ((item.custom_free_qty or 0.0) | float) | abs %}
+                    {% if not item_free and item.is_free_item %}
+                    {% set item_free = ((item.qty or 0.0) | float) | abs %}
                     {% endif %}
-                </td>
-                <td class="text-right bold no-wrap" style="font-size: 10.5px;">{{ "%.2f"|format(item_taxable) }}</td>
-                <td class="text-center bold no-wrap" style="font-size: 10px;">{{ item_tax_rate | int if (item_tax_rate and item_tax_rate ==
-                    item_tax_rate|int) else "%.1f"|format(item_tax_rate or 0.0) }}%</td>
-                <td class="text-right bold no-wrap" style="font-size: 11px;">{{ "%.2f"|format(item_final_price or 0.0) }}</td>
-            </tr>
-            {% endfor %}
-            {% if pad_rows > 0 %}
-            {% for i in range(pad_rows) %}
-            <tr class="empty-row" style="height: 22px;">
-                <td class="text-center">&nbsp;</td>
-                <td>&nbsp;</td>
-                <td>&nbsp;</td>
-                <td>&nbsp;</td>
-                <td>&nbsp;</td>
-                <td>&nbsp;</td>
-                <td>&nbsp;</td>
-                <td>&nbsp;</td>
-                <td>&nbsp;</td>
-                <td>&nbsp;</td>
-                <td>&nbsp;</td>
-                <td>&nbsp;</td>
-                <td>&nbsp;</td>
-                <td>&nbsp;</td>
-                <td>&nbsp;</td>
-            </tr>
-            {% endfor %}
-            {% endif %}
-        </tbody>
-    </table>
+                    {% set item_billed = ((item.custom_billed_qty if item.custom_billed_qty is not none else (0 if
+                    item.is_free_item else item.qty)) or 0) | abs %}
+                    {% set item_display_qty = (item.qty or 0) | abs %}
+                    <td class="text-center bold no-wrap" style="font-size: 11px;">
+                        {% if item.is_free_item and not item_billed %}
+                        -
+                        {% else %}
+                        {{ item_display_qty | int if (item.qty and item_display_qty == item_display_qty|int) else
+                        item_display_qty }}
+                        {% endif %}
+                    </td>
+                    <td class="text-center bold no-wrap" style="font-size: 10px;">
+                        {% if item_free > 0 %}
+                        {{ item_free | int if item_free == item_free|int else "%.1f"|format(item_free) }}
+                        {% else %}
+                        -
+                        {% endif %}
+                    </td>
+                    <td class="text-right no-wrap" style="font-size: 10px;">{{ "%.2f"|format(item_mrp_var.val or 0.0) if
+                        item_mrp_var.val > 0 else
+                        '-' }}</td>
+                    {% set item_disc_val = ((item.discount_percentage or 0.0) | float) | abs %}
+                    {% set item_disc_amt = ((item.discount_amount or 0.0) | float) | abs %}
+                    {% set item_orig_rate_var = namespace(val=(item.rate or 0.0) | abs) %}
+                    {% if item_disc_val > 0.0 or item_disc_amt > 0.0 %}
+                    {% if item.rate_with_margin and ((item.rate_with_margin | float) | abs) > item_orig_rate_var.val %}
+                    {% set item_orig_rate_var.val = (item.rate_with_margin | float) | abs %}
+                    {% elif item.price_list_rate and ((item.price_list_rate | float) | abs) > item_orig_rate_var.val %}
+                    {% set item_orig_rate_var.val = (item.price_list_rate | float) | abs %}
+                    {% endif %}
+                    {% endif %}
+                    <td class="text-right bold no-wrap" style="font-size: 10.5px;">{{
+                        "%.2f"|format(item_orig_rate_var.val) }}</td>
+                    <td class="text-center no-wrap" style="font-size: 9.5px;">
+                        {% if item_disc_val > 0.0 %}
+                        {{ item_disc_val | int if item_disc_val == item_disc_val|int else "%.1f"|format(item_disc_val)
+                        }}%
+                        {% elif item_disc_amt > 0.0 %}
+                        ₹{{ "%.2f"|format(item_disc_amt) }}
+                        {% else %}
+                        -
+                        {% endif %}
+                    </td>
+                    <td class="text-right bold no-wrap" style="font-size: 10.5px;">{{ "%.2f"|format(item_taxable) }}
+                    </td>
+                    <td class="text-center bold no-wrap" style="font-size: 10px;">{{ item_tax_rate | int if
+                        (item_tax_rate and item_tax_rate ==
+                        item_tax_rate|int) else "%.1f"|format(item_tax_rate or 0.0) }}%</td>
+                    <td class="text-right bold no-wrap" style="font-size: 11px;">{{ "%.2f"|format(item_final_price or
+                        0.0) }}</td>
+                </tr>
+                {% endfor %}
+                {% if pad_rows > 0 %}
+                {% for i in range(pad_rows) %}
+                <tr class="empty-row" style="height: 22px;">
+                    <td class="text-center">&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                    <td>&nbsp;</td>
+                </tr>
+                {% endfor %}
+                {% endif %}
+            </tbody>
+        </table>
     </div>
 
     <!-- FOOTER CONTAINER (ANCHORED TO PAGE BOTTOM VIA MARGIN-TOP: AUTO) -->
     <div class="footer-container">
-    <!-- SUMMARY QUANTITY TABLE -->
-    <table class="summary-table">
-        <tr>
-            <td style="width: 25%; text-align: left; padding-left: 6px;">
-                Total Items: <span class="bold">{{ total_items_var.val or 0 }}</span>
-            </td>
-            <td style="width: 45%; text-align: center;">
-                {% if total_free_qty_var.val > 0 %}
-                Billed Qty: <span class="bold">{{ (total_qty_var.val | abs) | round(0) | int if total_qty_var.val else 0 }}</span>
-                &nbsp;|&nbsp; Free Qty: <span class="bold">{{ (total_free_qty_var.val | abs) | round(0) | int }}</span>
-                &nbsp;|&nbsp; Total Qty: <span class="bold">{{ ((total_qty_var.val + total_free_qty_var.val) | abs) | round(0) | int
-                    }}</span>
-                {% else %}
-                Total Quantity: <span class="bold">{{ (total_qty_var.val | abs) | round(0) | int if total_qty_var.val else 0
-                    }}</span>
-                {% endif %}
-            </td>
-            <td style="width: 30%; text-align: right; padding-right: 6px;">
-                Base Taxable Total: <span class="bold">₹{{ "%.2f"|format((doc.net_total or doc.total or 0.0) | abs)
-                    }}</span>
-            </td>
-        </tr>
-    </table>
-
-    <!-- FULL-WIDTH AMOUNT IN WORDS TABLE -->
-    <table class="words-table">
-        <tr>
-            <td style="padding-left: 6px;">
-                <span class="bold">Total Amount In Words:</span> {{ doc.in_words or doc.base_in_words or 'Rupees Only' }}
-            </td>
-        </tr>
-    </table>
-
-    <!-- BOTTOM SECTION -->
-    <table class="bottom-section">
-        <tr>
-            <!-- LEFT BOTTOM: TERMS, BANK DETAILS, REMARKS & GOODWILL (68% WIDTH) -->
-            <td style="width: 68%; border-right: 1px solid #000 !important; vertical-align: top; padding: 0;">
-
-                <!-- GST TAX RATE BREAKUP TABLE -->
-                <div class="bold text-center"
-                    style="background: #fff; padding: 2px 0; font-size: 9px; border-bottom: 1px solid #000; width: 100%;">
-                    GST TAX RATE BREAKUP</div>
-                <table class="sub-table">
-                    <thead>
-                        <tr>
-                            <th style="width: 20%;">Category</th>
-                            <th style="width: 22%;">Taxable Value</th>
-                            <th style="width: 19%;">SGST</th>
-                            <th style="width: 19%;">CGST / IGST</th>
-                            <th style="width: 20%;">Total GST</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% set breakup_totals = namespace(taxable=0.0, sgst=0.0, cgst_igst=0.0, total_gst=0.0) %}
-                        {% for rate in tax_breakup.keys() | sort %}
-                        {% set vals = tax_breakup[rate] %}
-                        {% set c_igst = (vals.cgst or 0.0) + (vals.igst or 0.0) %}
-                        {% set breakup_totals.taxable = breakup_totals.taxable + (vals.taxable or 0.0) %}
-                        {% set breakup_totals.sgst = breakup_totals.sgst + (vals.sgst or 0.0) %}
-                        {% set breakup_totals.cgst_igst = breakup_totals.cgst_igst + c_igst %}
-                        {% set breakup_totals.total_gst = breakup_totals.total_gst + (vals.total_gst or 0.0) %}
-                        <tr>
-                            <td class="text-center bold">{{ rate | int if rate == rate|int else "%.1f"|format(rate or
-                                0.0) }}%
-                                GST</td>
-                            <td class="text-right">{{ "%.2f"|format(vals.taxable or 0.0) }}</td>
-                            <td class="text-right">{{ "%.2f"|format(vals.sgst or 0.0) }}</td>
-                            <td class="text-right">{{ "%.2f"|format(c_igst or 0.0) }}</td>
-                            <td class="text-right bold">{{ "%.2f"|format(vals.total_gst or 0.0) }}</td>
-                        </tr>
-                        {% endfor %}
-                        {% if tax_breakup|length > 1 %}
-                        <tr style="font-weight: bold;">
-                            <td class="text-center">TOTAL</td>
-                            <td class="text-right">₹{{ "%.2f"|format(breakup_totals.taxable or 0.0) }}</td>
-                            <td class="text-right">₹{{ "%.2f"|format(breakup_totals.sgst or 0.0) }}</td>
-                            <td class="text-right">₹{{ "%.2f"|format(breakup_totals.cgst_igst or 0.0) }}</td>
-                            <td class="text-right">₹{{ "%.2f"|format(breakup_totals.total_gst or 0.0) }}</td>
-                        </tr>
-                        {% endif %}
-                    </tbody>
-                </table>
-
-                <!-- TERMS & BANK DETAILS BLOCK -->
-                <div class="bank-terms-block">
-                    <div style="margin-bottom: 2px;">
-                        <span class="bold">Terms &amp; Conditions:</span> Interest will be recovered @24% p.a. on
-                        overdue unpaid bills. No claims regarding quantity, quality, damages or shortages will be given
-                        unless notified at time of receiving goods. Goods once sold cannot be returned or exchanged.
-                        Payments to be made by A/C payee cheque / RTGS / NEFT / GPAY. E. &amp; O.E. Subjected to Salem
-                        Jurisdiction Only.
-                    </div>
-                    <div class="bold">
-                        Bank Details: {{ bank_details_str }}
-                    </div>
-                </div>
-
-                <!-- REMARKS & GOODWILL MESSAGE BLOCK (REPLACED REGD OFFICE) -->
-                <div class="footer-notes-bar">
-                    {% set goodwill = doc.custom_goodwill_message or doc.goodwill_message %}
-                    {% set raw_rem = doc.custom_remarks or doc.remarks %}
-                    {% set final_remarks = raw_rem if (raw_rem and raw_rem|trim not in ['No Remarks', '-', 'None',
-                    'null', '']) else None %}
-                    {% if goodwill %}
-                    <div class="note-item">
-                        <span class="bold">Message:</span> {{ goodwill }}
-                    </div>
+        <!-- SUMMARY QUANTITY & AMOUNT IN WORDS UNIFIED TABLE -->
+        <table class="summary-table">
+            <colgroup>
+                <col style="width: 25%;">
+                <col style="width: 45%;">
+                <col style="width: 30%;">
+            </colgroup>
+            <tr>
+                <td style="text-align: left; padding-left: 6px;">
+                    Total Items: <span class="bold">{{ total_items_var.val or 0 }}</span>
+                </td>
+                <td style="text-align: center;">
+                    {% if total_free_qty_var.val > 0 %}
+                    Billed Qty: <span class="bold">{{ (total_qty_var.val | abs) | round(0) | int if total_qty_var.val
+                        else 0 }}</span>
+                    &nbsp;|&nbsp; Free Qty: <span class="bold">{{ (total_free_qty_var.val | abs) | round(0) | int
+                        }}</span>
+                    &nbsp;|&nbsp; Total Qty: <span class="bold">{{ ((total_qty_var.val + total_free_qty_var.val) | abs)
+                        | round(0) | int
+                        }}</span>
+                    {% else %}
+                    Total Quantity: <span class="bold">{{ (total_qty_var.val | abs) | round(0) | int if
+                        total_qty_var.val else 0
+                        }}</span>
                     {% endif %}
-                    {% if final_remarks %}
-                    <div class="note-item">
-                        <span class="bold">Remarks:</span> {{ final_remarks }}
-                    </div>
-                    {% elif not goodwill %}
-                    <div class="note-item">
-                        <span class="bold">Remarks:</span>
-                    </div>
-                    {% endif %}
-                </div>
-            </td>
+                </td>
+                <td style="text-align: right; padding-right: 6px;">
+                    Base Taxable Total: <span class="bold">₹{{ "%.2f"|format((doc.net_total or doc.total or 0.0) | abs)
+                        }}</span>
+                </td>
+            </tr>
+            <tr>
+                <td colspan="3" class="words-cell" style="padding-left: 6px;">
+                    <span class="bold">Total Amount In Words:</span> {{ doc.in_words or doc.base_in_words or 'Rupees
+                    Only' }}
+                </td>
+            </tr>
+        </table>
 
-            <!-- RIGHT BOTTOM: TOTALS SUMMARY & AUTHORIZED SIGNATORY (32% WIDTH) -->
-            <td style="width: 32%; vertical-align: top; padding: 0;">
-                <table class="totals-table">
-                    <colgroup>
-                        <col style="width: 55%;">
-                        <col style="width: 45%;">
-                    </colgroup>
-                    <tbody>
-                        <tr>
-                            <td class="bold">SUB TOTAL (Taxable)</td>
-                            <td class="text-right bold">₹{{ "%.2f"|format((doc.net_total or doc.total or 0.0) | abs) }}</td>
-                        </tr>
-                        {% if doc.discount_amount %}
-                        <tr>
-                            <td>Discount</td>
-                            <td class="text-right">-₹{{ "%.2f"|format((doc.discount_amount or 0.0) | abs) }}</td>
-                        </tr>
-                        {% endif %}
-                        <tr>
-                            <td>TOTAL GST</td>
-                            <td class="text-right">₹{{ "%.2f"|format((doc.total_taxes_and_charges or 0.0) | abs) }}</td>
-                        </tr>
-                        {% if doc.rounding_adjustment %}
-                        <tr>
-                            <td>Round Off (ROD)</td>
-                            <td class="text-right">₹{{ "%.2f"|format((doc.rounding_adjustment or 0.0) | abs) }}</td>
-                        </tr>
-                        {% endif %}
-                        <tr>
-                            <td class="bold" style="font-size: 10.5px;">INVOICE VALUE</td>
-                            <td class="text-right bold" style="font-size: 11.5px;">₹{{
-                                "%.2f"|format((doc.rounded_total or doc.grand_total or 0.0) | abs) }}</td>
-                        </tr>
-                    </tbody>
-                </table>
+        <!-- BOTTOM SECTION + BRANDING KEPT TOGETHER -->
+        <div class="bottom-keep-together">
+            <table class="bottom-section">
+                <tr>
+                    <!-- LEFT BOTTOM: TERMS, BANK DETAILS, REMARKS & GOODWILL (68% WIDTH) -->
+                    <td style="width: 68%; border-right: 1pt solid #000 !important; vertical-align: top; padding: 0;">
 
-                <!-- SIGNATORY BLOCK WITH RIGHT-ALIGNED 'FOR COMPANY', SEAL & BOTTOM DESIGNATIONS -->
-                <div class="signatory-box">
-                    <div class="bold"
-                        style="font-size: 9.5px; text-align: right; text-transform: uppercase; padding: 2px 2px 0 0;">
-                        For, {{ doc.company }}
-                    </div>
+                        <!-- GST TAX RATE BREAKUP TABLE -->
+                        <table class="sub-table">
+                            <thead>
+                                <tr class="breakup-title-row">
+                                    <th colspan="5">GST TAX RATE BREAKUP</th>
+                                </tr>
+                                <tr>
+                                    <th style="width: 20%;">Category</th>
+                                    <th style="width: 22%;">Taxable Value</th>
+                                    <th style="width: 19%;">SGST</th>
+                                    <th style="width: 19%;">CGST / IGST</th>
+                                    <th style="width: 20%;">Total GST</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% set breakup_totals = namespace(taxable=0.0, sgst=0.0, cgst_igst=0.0, total_gst=0.0)
+                                %}
+                                {% for rate in tax_breakup.keys() | sort %}
+                                {% set vals = tax_breakup[rate] %}
+                                {% set c_igst = (vals.cgst or 0.0) + (vals.igst or 0.0) %}
+                                {% set breakup_totals.taxable = breakup_totals.taxable + (vals.taxable or 0.0) %}
+                                {% set breakup_totals.sgst = breakup_totals.sgst + (vals.sgst or 0.0) %}
+                                {% set breakup_totals.cgst_igst = breakup_totals.cgst_igst + c_igst %}
+                                {% set breakup_totals.total_gst = breakup_totals.total_gst + (vals.total_gst or 0.0) %}
+                                <tr>
+                                    <td class="text-center bold">{{ rate | int if rate == rate|int else
+                                        "%.1f"|format(rate or
+                                        0.0) }}%
+                                        GST</td>
+                                    <td class="text-right">{{ "%.2f"|format(vals.taxable or 0.0) }}</td>
+                                    <td class="text-right">{{ "%.2f"|format(vals.sgst or 0.0) }}</td>
+                                    <td class="text-right">{{ "%.2f"|format(c_igst or 0.0) }}</td>
+                                    <td class="text-right bold">{{ "%.2f"|format(vals.total_gst or 0.0) }}</td>
+                                </tr>
+                                {% endfor %}
+                                {% if tax_breakup|length > 1 %}
+                                <tr style="font-weight: bold;">
+                                    <td class="text-center">TOTAL</td>
+                                    <td class="text-right">₹{{ "%.2f"|format(breakup_totals.taxable or 0.0) }}</td>
+                                    <td class="text-right">₹{{ "%.2f"|format(breakup_totals.sgst or 0.0) }}</td>
+                                    <td class="text-right">₹{{ "%.2f"|format(breakup_totals.cgst_igst or 0.0) }}</td>
+                                    <td class="text-right">₹{{ "%.2f"|format(breakup_totals.total_gst or 0.0) }}</td>
+                                </tr>
+                                {% endif %}
+                            </tbody>
+                        </table>
 
-                    <div class="sign-seal-wrapper">
-                        {% if sign_seal_url %}
-                        <img src="{{ sign_seal_url }}" class="sign-seal-img" alt="Seal & Signature">
-                        {% else %}
-                        <!-- Blank spacer preserved for physical stamp/sign when no image is uploaded -->
-                        <div style="height: 35px;"></div>
-                        {% endif %}
-                    </div>
+                        <!-- TERMS & BANK DETAILS BLOCK -->
+                        <div class="bank-terms-block">
+                            <div style="margin-bottom: 2px;">
+                                <span class="bold">Terms &amp; Conditions:</span> Interest will be recovered @24% p.a.
+                                on
+                                overdue unpaid bills. No claims regarding quantity, quality, damages or shortages will
+                                be given
+                                unless notified at time of receiving goods. Goods once sold cannot be returned or
+                                exchanged.
+                                Payments to be made by A/C payee cheque / RTGS / NEFT / GPAY. E. &amp; O.E. Subjected to
+                                Salem
+                                Jurisdiction Only.
+                            </div>
+                            <div class="bold">
+                                Bank Details: {{ bank_details_str }}
+                            </div>
+                        </div>
 
-                    <div
-                        style="display: flex; justify-content: space-between; align-items: flex-end; padding: 2px 5px 1px 4px; font-weight: bold; font-size: 8.5px; border-top: 1px dashed #bbb;">
-                        <span>Checked by</span>
-                        <span>Verified by</span>
-                        <span>Authorized by</span>
-                    </div>
-                </div>
-            </td>
-        </tr>
-    </table>
+                        <!-- REMARKS & GOODWILL MESSAGE BLOCK (REPLACED REGD OFFICE) -->
+                        <div class="footer-notes-bar">
+                            {% set goodwill = doc.custom_goodwill_message or doc.goodwill_message %}
+                            {% set raw_rem = doc.custom_remarks or doc.remarks %}
+                            {% set final_remarks = raw_rem if (raw_rem and raw_rem|trim not in ['No Remarks', '-',
+                            'None',
+                            'null', '']) else None %}
+                            {% if goodwill %}
+                            <div class="note-item">
+                                <span class="bold">Message:</span> {{ goodwill }}
+                            </div>
+                            {% endif %}
+                            {% if final_remarks %}
+                            <div class="note-item">
+                                <span class="bold">Remarks:</span> {{ final_remarks }}
+                            </div>
+                            {% elif not goodwill %}
+                            <div class="note-item">
+                                <span class="bold">Remarks:</span>
+                            </div>
+                            {% endif %}
+                        </div>
+                    </td>
 
-    <!-- BOTTOM BRANDING FOOTER -->
-    <div class="footer-branding-bar">
-        Engineered &amp; Powered by <strong>Elpan Solutions </strong> &bull; <a href="https://www.elpan.in"
-            target="_blank" style="color: inherit; text-decoration: none; font-weight: bold;">www.elpan.in</a> &bull;
-        Tech Solutions &amp; ERP
-    </div>
+                    <!-- RIGHT BOTTOM: TOTALS SUMMARY & AUTHORIZED SIGNATORY (32% WIDTH) -->
+                    <td style="width: 32%; vertical-align: top; padding: 0;">
+                        <table class="totals-table">
+                            <colgroup>
+                                <col style="width: 55%;">
+                                <col style="width: 45%;">
+                            </colgroup>
+                            <tbody>
+                                <tr>
+                                    <td class="bold">SUB TOTAL (Taxable)</td>
+                                    <td class="text-right bold">₹{{ "%.2f"|format((doc.net_total or doc.total or 0.0) |
+                                        abs) }}</td>
+                                </tr>
+                                {% if doc.discount_amount %}
+                                <tr>
+                                    <td>Discount</td>
+                                    <td class="text-right">-₹{{ "%.2f"|format((doc.discount_amount or 0.0) | abs) }}
+                                    </td>
+                                </tr>
+                                {% endif %}
+                                <tr>
+                                    <td>TOTAL GST</td>
+                                    <td class="text-right">₹{{ "%.2f"|format((doc.total_taxes_and_charges or 0.0) | abs)
+                                        }}</td>
+                                </tr>
+                                {% if doc.rounding_adjustment %}
+                                <tr>
+                                    <td>Round Off (ROD)</td>
+                                    <td class="text-right">₹{{ "%.2f"|format((doc.rounding_adjustment or 0.0) | abs) }}
+                                    </td>
+                                </tr>
+                                {% endif %}
+                                <tr>
+                                    <td class="bold" style="font-size: 10.5px;">INVOICE VALUE</td>
+                                    <td class="text-right bold" style="font-size: 11.5px;">₹{{
+                                        "%.2f"|format((doc.rounded_total or doc.grand_total or 0.0) | abs) }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+
+                        <!-- SIGNATORY BLOCK WITH RIGHT-ALIGNED 'FOR COMPANY', SEAL & BOTTOM DESIGNATIONS -->
+                        <div class="signatory-box">
+                            <div class="bold"
+                                style="font-size: 9.5px; text-align: right; text-transform: uppercase; padding: 2px 2px 0 0;">
+                                For, {{ doc.company }}
+                            </div>
+
+                            <div class="sign-seal-wrapper">
+                                {% if sign_seal_url %}
+                                <img src="{{ sign_seal_url }}" class="sign-seal-img" alt="Seal & Signature">
+                                {% else %}
+                                <!-- Blank spacer preserved for physical stamp/sign when no image is uploaded -->
+                                <div style="height: 35px;"></div>
+                                {% endif %}
+                            </div>
+
+                            <div
+                                style="display: flex; justify-content: space-between; align-items: flex-end; padding: 2px 5px 1px 4px; font-weight: bold; font-size: 8.5px; border-top: 1px dashed #bbb;">
+                                <span>Checked by</span>
+                                <span>Verified by</span>
+                                <span>Authorized by</span>
+                            </div>
+                        </div>
+                    </td>
+                </tr>
+            </table>
+
+            <!-- BOTTOM BRANDING FOOTER -->
+            <div class="footer-branding-bar">
+                Engineered &amp; Powered by <strong>Elpan Solutions </strong> &bull; <a href="https://www.elpan.in"
+                    target="_blank" style="color: inherit; text-decoration: none; font-weight: bold;">www.elpan.in</a>
+                &bull;
+                Tech Solutions &amp; ERP
+            </div>
+        </div>
     </div>
 </div>
