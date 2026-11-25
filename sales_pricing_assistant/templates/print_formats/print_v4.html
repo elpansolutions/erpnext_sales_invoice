@@ -936,10 +936,20 @@ doc.company_gstin[:2]) %}
             </tr>
         </thead>
         <tbody>
-            {# Dynamic Blank Rows to Fill Full Single Page Height (A4 Landscape & wkhtmltopdf Safe) #}
+            {# Dynamic Blank Rows: only pad up to what fits on Page 1 alongside the footer, accounting for wrapped item lines #}
             {% set num_tax_rows = tax_breakup|length + (1 if tax_breakup|length > 1 else 0) %}
-            {% set target_total_rows = (14 - (num_tax_rows - 1)) if num_tax_rows > 1 else 14 %}
-            {% set pad_rows = (target_total_rows - doc.items|length) if doc.items|length < target_total_rows else 0 %}
+            {% set extra_bottom_rows = (num_tax_rows - 1) if num_tax_rows > 1 else 0 %}
+            {% set target_total_rows = 12 - extra_bottom_rows %}
+            {% set used_units = namespace(val=0.0) %}
+            {% for _item in doc.items %}
+            {% set _name_len = (_item.item_name or '')|length %}
+            {% set _extra_lines = ((_name_len - 1) // 30) if _name_len > 30 else 0 %}
+            {% set _has_desc = 1 if (_item.description and _item.description != _item.item_name) else 0 %}
+            {% set _has_serial = 1 if (_item.serial_no or _item.serial_and_batch_bundle) else 0 %}
+            {% set used_units.val = used_units.val + 1.0 + ((_extra_lines + _has_desc + _has_serial) * 0.6) %}
+            {% endfor %}
+            {% set remaining_rows = (target_total_rows - used_units.val) | int %}
+            {% set pad_rows = remaining_rows if remaining_rows > 0 else 0 %}
             {% for item in doc.items %}
             {# Determine Exact Item GST Rate % from Item Row Fields #}
             {% set item_rate_var = namespace(val=0.0) %}
