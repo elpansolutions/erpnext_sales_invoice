@@ -795,8 +795,8 @@ doc.company_gstin[:2]) %}
                 </div>
             </td>
 
-            <!-- COLUMN 2: INVOICE & ORDER METADATA (37% WIDTH) -->
-            <td style="width: 37%;">
+            <!-- COLUMN 2: INVOICE & ORDER METADATA (37.5% WIDTH) -->
+            <td style="width: 37.5%;">
                 <div><span class="bold">Invoice No.:</span> {{ doc.name }}</div>
                 <div><span class="bold">Invoice Date:</span> {{
                     frappe.utils.getdate(doc.posting_date).strftime('%d.%m.%Y') if doc.posting_date else '' }}</div>
@@ -809,8 +809,8 @@ doc.company_gstin[:2]) %}
                 <div><span class="bold">Terms:</span> credit 21 days</div>
             </td>
 
-            <!-- COLUMN 3: COMPANY LOGO PLACEHOLDER & WEBSITE (25% WIDTH) -->
-            <td style="width: 25%;">
+            <!-- COLUMN 3: COMPANY LOGO PLACEHOLDER & WEBSITE (24.5% WIDTH) -->
+            <td style="width: 24.5%;">
                 <div class="logo-container">
                     {% if logo_url %}
                     <img src="{{ logo_url }}" class="logo-img" alt="Company Logo">
@@ -864,8 +864,8 @@ doc.company_gstin[:2]) %}
                 </div>
             </td>
 
-            <!-- SHIP TO (37%) -->
-            <td style="width: 37%;">
+            <!-- SHIP TO (37.5%) -->
+            <td style="width: 37.5%;">
                 <div class="section-header-bar">NAME &amp; ADDRESS OF DELIVERY (SHIP TO):</div>
                 <div class="bold" style="font-size: 10.5px;">{{ doc.customer_name }}</div>
                 {% set raw_s_addr = doc.shipping_address or doc.address_display or '' %}
@@ -901,8 +901,8 @@ doc.company_gstin[:2]) %}
                 </div>
             </td>
 
-            <!-- DISPATCH & REF (25%) -->
-            <td style="width: 25%;">
+            <!-- DISPATCH & REF (24.5%) -->
+            <td style="width: 24.5%;">
                 <div class="section-header-bar">DISPATCH &amp; REFERENCE:</div>
                 <div><span class="bold">Transporter:</span> {{ doc.transporter_name or doc.transporter or '-' }}</div>
                 <div><span class="bold">E-Way Bill No:</span> {{ doc.ewaybill or '-' }}</div>
@@ -1153,8 +1153,8 @@ doc.company_gstin[:2]) %}
         <!-- SUMMARY QUANTITY & AMOUNT IN WORDS UNIFIED TABLE -->
         <table class="summary-table">
             <colgroup>
-                <col style="width: 25%;">
-                <col style="width: 44%;">
+                <col style="width: 38%;">
+                <col style="width: 31%;">
                 <col style="width: 31%;">
             </colgroup>
             <tr>
@@ -1171,9 +1171,9 @@ doc.company_gstin[:2]) %}
                         | round(0) | int
                         }}</span>
                     {% else %}
-                    Total Quantity: <span class="bold">{{ (total_qty_var.val | abs) | round(0) | int if
+                    <div style="text-align: right; padding-right: 34%;">Total Quantity: <span class="bold">{{ (total_qty_var.val | abs) | round(0) | int if
                         total_qty_var.val else 0
-                        }}</span>
+                        }}</span></div>
                     {% endif %}
                 </td>
                 <td style="text-align: right; padding-right: 6px;">
@@ -1193,8 +1193,8 @@ doc.company_gstin[:2]) %}
         <div class="bottom-keep-together">
             <table class="bottom-section">
                 <tr>
-                    <!-- LEFT BOTTOM: TERMS, BANK DETAILS, REMARKS & GOODWILL (68% WIDTH) -->
-                    <td style="width: 68%; border-right: 1pt solid #000 !important; vertical-align: top; padding: 0;">
+                    <!-- LEFT BOTTOM: TERMS, BANK DETAILS, REMARKS & GOODWILL (69% WIDTH) -->
+                    <td style="width: 69%; border-right: 1pt solid #000 !important; vertical-align: top; padding: 0;">
 
                         <!-- GST TAX RATE BREAKUP TABLE -->
                         <table class="sub-table">
@@ -1285,12 +1285,12 @@ doc.company_gstin[:2]) %}
                         </div>
                     </td>
 
-                    <!-- RIGHT BOTTOM: TOTALS SUMMARY & AUTHORIZED SIGNATORY (32% WIDTH) -->
-                    <td style="width: 32%; vertical-align: top; padding: 0;">
+                    <!-- RIGHT BOTTOM: TOTALS SUMMARY & AUTHORIZED SIGNATORY (31% WIDTH) -->
+                    <td style="width: 31%; vertical-align: top; padding: 0;">
                         <table class="totals-table">
                             <colgroup>
-                                <col style="width: 55%;">
-                                <col style="width: 45%;">
+                                <col style="width: 58%;">
+                                <col style="width: 42%;">
                             </colgroup>
                             <tbody>
                                 <tr>

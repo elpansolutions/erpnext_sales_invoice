@@ -627,6 +627,27 @@ function check_duplicate_item(frm, cdt, cdn) {
     }, 50);
 }
 
+// Track when the user focuses/blurs a row's rate input so direct rate edits are still
+// recognized after Tab/blur moves document.activeElement to the next field.
+if (!window.__spa_rate_focus_bound) {
+    window.__spa_rate_focus_bound = true;
+    $(document)
+        .on('focusin.spa_rate', '.frappe-control[data-fieldname="rate"] input', function() {
+            const $row = $(this).closest('.grid-row');
+            const cdn = $row.attr('data-name');
+            if (cdn) {
+                clearTimeout(window.__spa_editing_rate_timer);
+                window.__spa_editing_rate_cdn = cdn;
+            }
+        })
+        .on('focusout.spa_rate', '.frappe-control[data-fieldname="rate"] input', function() {
+            clearTimeout(window.__spa_editing_rate_timer);
+            window.__spa_editing_rate_timer = setTimeout(() => {
+                window.__spa_editing_rate_cdn = null;
+            }, 300);
+        });
+}
+
 const sales_item_handlers = {
     item_code: function(frm, cdt, cdn) {
         let row = locals[cdt]?.[cdn];
@@ -728,14 +749,38 @@ const sales_item_handlers = {
             // Keep tracked rate in sync
             row.__custom_rate_applied = new_rate;
 
-            // Only reset price_list_rate and discount when the user is directly editing the rate field,
-            // never when ERPNext recalculates rate from discount_percentage / discount_amount.
+            // Only reset price_list_rate and discount when the user directly edited the rate field
+            // (tracked via focusin/focusout since activeElement has already moved on Tab/blur).
             let active_el = document.activeElement;
-            let is_user_editing_rate = active_el && $(active_el).closest('[data-fieldname="rate"]').length > 0;
+            let is_user_editing_rate =
+                window.__spa_editing_rate_cdn === cdn ||
+                (active_el && $(active_el).closest('[data-fieldname="rate"]').length > 0);
             if (is_user_editing_rate && !row.__spa_discount_changing) {
-                if (flt(row.price_list_rate) !== new_rate || flt(row.discount_percentage) !== 0) {
-                    frappe.model.set_value(cdt, cdn, 'price_list_rate', new_rate);
-                    frappe.model.set_value(cdt, cdn, 'discount_percentage', 0);
+                if (
+                    flt(row.price_list_rate) !== new_rate ||
+                    flt(row.discount_percentage) !== 0 ||
+                    flt(row.discount_amount) !== 0 ||
+                    flt(row.margin_rate_or_amount) !== 0
+                ) {
+                    row.__spa_applying = true;
+                    try {
+                        if (flt(row.margin_rate_or_amount) !== 0 || row.margin_type) {
+                            frappe.model.set_value(cdt, cdn, 'margin_type', '');
+                            frappe.model.set_value(cdt, cdn, 'margin_rate_or_amount', 0);
+                        }
+                        if (flt(row.discount_percentage) !== 0) {
+                            frappe.model.set_value(cdt, cdn, 'discount_percentage', 0);
+                        }
+                        if (flt(row.discount_amount) !== 0) {
+                            frappe.model.set_value(cdt, cdn, 'discount_amount', 0);
+                        }
+                        frappe.model.set_value(cdt, cdn, 'price_list_rate', new_rate);
+                        if (flt(row.rate) !== new_rate) {
+                            frappe.model.set_value(cdt, cdn, 'rate', new_rate);
+                        }
+                    } finally {
+                        setTimeout(() => { row.__spa_applying = false; }, 100);
+                    }
                 }
             }
         }
