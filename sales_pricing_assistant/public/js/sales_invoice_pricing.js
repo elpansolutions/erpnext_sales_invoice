@@ -730,14 +730,14 @@ const sales_item_handlers = {
 
     discount_percentage: function (frm, cdt, cdn) {
         let row = locals[cdt]?.[cdn];
-        if (!row) return;
+        if (!row || row.__spa_applying) return;
         row.__spa_discount_changing = true;
         setTimeout(() => { row.__spa_discount_changing = false; }, 500);
     },
 
     discount_amount: function (frm, cdt, cdn) {
         let row = locals[cdt]?.[cdn];
-        if (!row) return;
+        if (!row || row.__spa_applying) return;
         row.__spa_discount_changing = true;
         setTimeout(() => { row.__spa_discount_changing = false; }, 500);
     },
