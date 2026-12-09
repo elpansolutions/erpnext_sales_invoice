@@ -1,16 +1,16 @@
 // Ensure ControlLink seamlessly handles selecting Batch from search dropdown without losing value on blur
-(function() {
+(function () {
     if (window.__spa_link_batch_patched) return;
     window.__spa_link_batch_patched = true;
 
     if (frappe.ui && frappe.ui.form && frappe.ui.form.ControlLink) {
         let orig_setup_awesomeplete = frappe.ui.form.ControlLink.prototype.setup_awesomeplete;
-        frappe.ui.form.ControlLink.prototype.setup_awesomeplete = function() {
+        frappe.ui.form.ControlLink.prototype.setup_awesomeplete = function () {
             orig_setup_awesomeplete.apply(this, arguments);
             let me = this;
             if (this.$input) {
                 this.$input.data("control_link", me);
-                this.$input.on("awesomplete-select", function(e) {
+                this.$input.on("awesomplete-select", function (e) {
                     me.selected = true;
                     var o = e.originalEvent;
                     if (o && o.text && o.text.value) {
@@ -29,7 +29,7 @@
         };
 
         let orig_parse_validate = frappe.ui.form.ControlLink.prototype.parse_validate_and_set_in_model;
-        frappe.ui.form.ControlLink.prototype.parse_validate_and_set_in_model = function(value, e, label) {
+        frappe.ui.form.ControlLink.prototype.parse_validate_and_set_in_model = function (value, e, label) {
             if (label && value) {
                 if (!this.title_value_map) this.title_value_map = {};
                 this.title_value_map[label] = value;
@@ -42,7 +42,7 @@
         };
 
         let orig_get_input_value = frappe.ui.form.ControlLink.prototype.get_input_value;
-        frappe.ui.form.ControlLink.prototype.get_input_value = function() {
+        frappe.ui.form.ControlLink.prototype.get_input_value = function () {
             let val = orig_get_input_value ? orig_get_input_value.apply(this, arguments) : (this.$input ? this.$input.val() : null);
             if (this.df && this.df.options === "Batch" && val) {
                 if (this.title_value_map && this.title_value_map[val]) {
@@ -61,7 +61,7 @@
         };
     }
 
-    $(document).on("mousedown", ".awesomplete li, .awesomplete [role='option']", function(e) {
+    $(document).on("mousedown", ".awesomplete li, .awesomplete [role='option']", function (e) {
         let input = $(this).closest(".awesomplete").find("input");
         if (input.length) {
             let me = input.data("control_link");
@@ -90,7 +90,7 @@ function recalculate_doc_total_qty(frm) {
 }
 
 const sales_parent_handlers = {
-    refresh: function(frm) {
+    refresh: function (frm) {
         $(document.body).addClass("custom-wide-items-form full-width");
         recalculate_doc_total_qty(frm);
 
@@ -102,7 +102,7 @@ const sales_parent_handlers = {
 
         if (frm.cscript && frm.cscript.calculate_taxes_and_totals && !frm.cscript.calculate_taxes_and_totals.__spa_total_qty_patched) {
             const orig_calc = frm.cscript.calculate_taxes_and_totals;
-            frm.cscript.calculate_taxes_and_totals = function() {
+            frm.cscript.calculate_taxes_and_totals = function () {
                 const res = orig_calc.apply(this, arguments);
                 recalculate_doc_total_qty(frm);
                 return res;
@@ -148,11 +148,11 @@ const sales_parent_handlers = {
 
         // Add button to sort items table alphabetically by Item Name / Item Code
         if (frm.doc.docstatus === 0) {
-            frm.add_custom_button(__('Sort Items A-Z'), function() {
+            frm.add_custom_button(__('Sort Items A-Z'), function () {
                 sort_items_alphabetically(frm);
             }, __('Actions'));
 
-            frm.add_custom_button(__('Refresh Customer Addresses'), function() {
+            frm.add_custom_button(__('Refresh Customer Addresses'), function () {
                 if (!frm.doc.customer) {
                     frappe.msgprint(__('Please select a customer first.'));
                     return;
@@ -165,7 +165,7 @@ const sales_parent_handlers = {
                         doctype: frm.doc.doctype,
                         company: frm.doc.company
                     },
-                    callback: function(r) {
+                    callback: function (r) {
                         if (r.message) {
                             if (r.message.customer_address) {
                                 frm.set_value('customer_address', r.message.customer_address);
@@ -185,7 +185,7 @@ const sales_parent_handlers = {
             }, __('Actions'));
 
             if (frm.fields_dict.items && frm.fields_dict.items.grid) {
-                frm.fields_dict.items.grid.add_custom_button(__('Sort Items A-Z'), function() {
+                frm.fields_dict.items.grid.add_custom_button(__('Sort Items A-Z'), function () {
                     sort_items_alphabetically(frm);
                 }, 'top');
             }
@@ -195,16 +195,16 @@ const sales_parent_handlers = {
             const has_linked_dn = (frm.doc.items || []).some(r => r.delivery_note);
             if (has_linked_dn) {
                 if (frm.doc.docstatus === 0) {
-                    frm.add_custom_button(__('DN Settlement Preview'), function() {
+                    frm.add_custom_button(__('DN Settlement Preview'), function () {
                         show_dn_settlement_dialog(frm);
                     }, __('Delivery Settlement'));
                 }
 
                 if (frm.doc.docstatus === 1) {
                     if (frm.doc.custom_auto_return_notes) {
-                        frm.add_custom_button(__('View Return Notes'), function() {
+                        frm.add_custom_button(__('View Return Notes'), function () {
                             let notes = [];
-                            try { notes = JSON.parse(frm.doc.custom_auto_return_notes); } catch(e) { notes = [frm.doc.custom_auto_return_notes]; }
+                            try { notes = JSON.parse(frm.doc.custom_auto_return_notes); } catch (e) { notes = [frm.doc.custom_auto_return_notes]; }
                             if (notes.length === 1) {
                                 frappe.set_route('Form', 'Delivery Note', notes[0]);
                             } else {
@@ -213,9 +213,9 @@ const sales_parent_handlers = {
                         }, __('Delivery Settlement'));
                     }
                     if (frm.doc.custom_auto_delivery_notes) {
-                        frm.add_custom_button(__('View Extra Delivery Notes'), function() {
+                        frm.add_custom_button(__('View Extra Delivery Notes'), function () {
                             let notes = [];
-                            try { notes = JSON.parse(frm.doc.custom_auto_delivery_notes); } catch(e) { notes = [frm.doc.custom_auto_delivery_notes]; }
+                            try { notes = JSON.parse(frm.doc.custom_auto_delivery_notes); } catch (e) { notes = [frm.doc.custom_auto_delivery_notes]; }
                             if (notes.length === 1) {
                                 frappe.set_route('Form', 'Delivery Note', notes[0]);
                             } else {
@@ -231,7 +231,7 @@ const sales_parent_handlers = {
             frm.set_df_property('transporter_name', 'read_only', 0);
         }
     },
-    onload_post_render: function(frm) {
+    onload_post_render: function (frm) {
         $(document.body).addClass("custom-wide-items-form full-width");
         if (frm.fields_dict.remarks && frm.fields_dict.custom_goodwill_message && frm.fields_dict.custom_goodwill_message.$wrapper) {
             frm.fields_dict.remarks.$wrapper.insertAfter(frm.fields_dict.custom_goodwill_message.$wrapper);
@@ -248,18 +248,18 @@ const sales_parent_handlers = {
         }
         recalculate_doc_total_qty(frm);
     },
-    ewaybill: function(frm) {
+    ewaybill: function (frm) {
         if (frm.fields_dict.transporter_name) {
             frm.set_df_property('transporter_name', 'read_only', 0);
         }
     },
-    validate: function(frm) {
+    validate: function (frm) {
         recalculate_doc_total_qty(frm);
     },
-    items_add: function(frm) {
+    items_add: function (frm) {
         recalculate_doc_total_qty(frm);
     },
-    items_remove: function(frm) {
+    items_remove: function (frm) {
         recalculate_doc_total_qty(frm);
     }
 };
@@ -306,7 +306,7 @@ function show_dn_settlement_dialog(frm) {
         },
         freeze: true,
         freeze_message: __('Calculating Delivery Note settlement...'),
-        callback: function(r) {
+        callback: function (r) {
             if (!r.message || !r.message.has_linked_dn) {
                 frappe.msgprint(__('No items are linked to a Delivery Note.'));
                 return;
@@ -419,7 +419,7 @@ function show_dn_settlement_dialog(frm) {
                     }
                 ],
                 primary_action_label: __('Close'),
-                primary_action: function() {
+                primary_action: function () {
                     d.hide();
                 }
             });
@@ -443,11 +443,11 @@ function check_duplicate_item(frm, cdt, cdn) {
     }
 
     // Find all other rows with the same item_code (excluding this row and free items)
-    let existing_rows = (frm.doc.items || []).filter(r => 
-        r.item_code && 
-        r.item_code === row.item_code && 
-        !r.is_free_item && 
-        r !== row && 
+    let existing_rows = (frm.doc.items || []).filter(r =>
+        r.item_code &&
+        r.item_code === row.item_code &&
+        !r.is_free_item &&
+        r !== row &&
         (r.name ? r.name !== row.name : true)
     );
 
@@ -597,7 +597,7 @@ function check_duplicate_item(frm, cdt, cdn) {
         secondary_action: on_stop
     });
 
-    dialog.onhide = function() {
+    dialog.onhide = function () {
         if (!resolved) {
             on_stop();
         }
@@ -632,7 +632,7 @@ function check_duplicate_item(frm, cdt, cdn) {
 if (!window.__spa_rate_focus_bound) {
     window.__spa_rate_focus_bound = true;
     $(document)
-        .on('focusin.spa_rate', '.frappe-control[data-fieldname="rate"] input', function() {
+        .on('focusin.spa_rate', '.frappe-control[data-fieldname="rate"] input', function () {
             const $row = $(this).closest('.grid-row');
             const cdn = $row.attr('data-name');
             if (cdn) {
@@ -640,7 +640,7 @@ if (!window.__spa_rate_focus_bound) {
                 window.__spa_editing_rate_cdn = cdn;
             }
         })
-        .on('focusout.spa_rate', '.frappe-control[data-fieldname="rate"] input', function() {
+        .on('focusout.spa_rate', '.frappe-control[data-fieldname="rate"] input', function () {
             clearTimeout(window.__spa_editing_rate_timer);
             window.__spa_editing_rate_timer = setTimeout(() => {
                 window.__spa_editing_rate_cdn = null;
@@ -649,7 +649,7 @@ if (!window.__spa_rate_focus_bound) {
 }
 
 const sales_item_handlers = {
-    item_code: function(frm, cdt, cdn) {
+    item_code: function (frm, cdt, cdn) {
         let row = locals[cdt]?.[cdn];
         if (row) {
             clearTimeout(row.__spa_debounce_timer);
@@ -664,7 +664,7 @@ const sales_item_handlers = {
         check_duplicate_item(frm, cdt, cdn);
     },
 
-    batch_no: function(frm, cdt, cdn) {
+    batch_no: function (frm, cdt, cdn) {
         let row = locals[cdt]?.[cdn];
         if (!row || !row.item_code || !row.batch_no || flt(row.qty) <= 0 || row.is_free_item || frm.doc.is_return) return;
         if (row.__spa_applying || window.__spa_active_dialog || row.__spa_item_changing) return;
@@ -676,11 +676,11 @@ const sales_item_handlers = {
         }, 350);
     },
 
-    custom_free_qty: function(frm, cdt, cdn) {
+    custom_free_qty: function (frm, cdt, cdn) {
         recalculate_doc_total_qty(frm);
     },
 
-    qty: function(frm, cdt, cdn) {
+    qty: function (frm, cdt, cdn) {
         let row = locals[cdt][cdn];
         if (!row || !row.item_code || row.is_free_item || frm.doc.is_return) return;
 
@@ -728,21 +728,21 @@ const sales_item_handlers = {
         }
     },
 
-    discount_percentage: function(frm, cdt, cdn) {
+    discount_percentage: function (frm, cdt, cdn) {
         let row = locals[cdt]?.[cdn];
         if (!row) return;
         row.__spa_discount_changing = true;
         setTimeout(() => { row.__spa_discount_changing = false; }, 500);
     },
 
-    discount_amount: function(frm, cdt, cdn) {
+    discount_amount: function (frm, cdt, cdn) {
         let row = locals[cdt]?.[cdn];
         if (!row) return;
         row.__spa_discount_changing = true;
         setTimeout(() => { row.__spa_discount_changing = false; }, 500);
     },
 
-    rate: function(frm, cdt, cdn) {
+    rate: function (frm, cdt, cdn) {
         let row = locals[cdt][cdn];
         if (row && flt(row.rate) > 0 && !row.is_free_item && !row.__spa_applying) {
             let new_rate = flt(row.rate);
@@ -786,7 +786,7 @@ const sales_item_handlers = {
         }
     },
 
-    serial_no: function(frm, cdt, cdn) {
+    serial_no: function (frm, cdt, cdn) {
         let row = locals[cdt]?.[cdn];
         if (!row || !row.serial_no) return;
 
@@ -811,7 +811,7 @@ const sales_item_handlers = {
         }
     },
 
-    form_render: function(frm, cdt, cdn) {
+    form_render: function (frm, cdt, cdn) {
         let row = locals[cdt]?.[cdn];
         if (!row) return;
 
@@ -820,7 +820,7 @@ const sales_item_handlers = {
         if (frm.fields_dict.items && frm.fields_dict.items.grid) {
             let grid_row = frm.fields_dict.items.grid.open_grid_row;
             if (grid_row && grid_row.fields_dict && grid_row.fields_dict.serial_no) {
-                grid_row.fields_dict.serial_no.get_query = function() {
+                grid_row.fields_dict.serial_no.get_query = function () {
                     let cur_row = locals[cdt]?.[cdn];
                     let filters = [
                         ['Serial No', 'status', 'in', ['Active', '']],
@@ -848,7 +848,7 @@ const sales_item_handlers = {
                 let btn = $(`<button class="btn btn-xs btn-default" style="margin-top: 6px; margin-bottom: 6px;">
                     <i class="fa fa-tag text-primary"></i> ${__('Sales Pricing Assistant')}
                 </button>`);
-                btn.on('click', function(e) {
+                btn.on('click', function (e) {
                     e.preventDefault();
                     let cur_row = locals[cdt]?.[cdn];
                     if (!cur_row || !cur_row.batch_no) {
@@ -896,7 +896,7 @@ function trigger_pricing_assistant(frm, cdt, cdn) {
             exclude_invoice: (frm.doc && !frm.doc.__islocal) ? frm.doc.name : null
         },
         freeze: false,
-        callback: function(r) {
+        callback: function (r) {
             if (r.message) {
                 if (window.__spa_active_dialog) return;
 
@@ -934,13 +934,13 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
     window.__spa_active_dialog = true;
     let currency = frm.doc.currency || '₹';
     let batches = data.batches || [];
-    
+
     // Determine active batch
     let current_batch = null;
     let active_batch_key = row.batch_no || row.custom_batch_id_all || data.batch_no;
     if (active_batch_key && batches.length > 0) {
         let key_lower = String(active_batch_key).trim().toLowerCase();
-        current_batch = batches.find(b => 
+        current_batch = batches.find(b =>
             (b.name && String(b.name).trim().toLowerCase() === key_lower) ||
             (b.batch_id && String(b.batch_id).trim().toLowerCase() === key_lower) ||
             (b.custom_batch_id_all && String(b.custom_batch_id_all).trim().toLowerCase() === key_lower)
@@ -975,7 +975,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
         if (batches && batches.length > 0) {
             if (!batch_name) return [];
             let b_key = String(batch_name).trim().toLowerCase();
-            let b = batches.find(x => 
+            let b = batches.find(x =>
                 (x.name && String(x.name).trim().toLowerCase() === b_key) ||
                 (x.batch_id && String(x.batch_id).trim().toLowerCase() === b_key) ||
                 (x.custom_batch_id_all && String(x.custom_batch_id_all).trim().toLowerCase() === b_key)
@@ -1177,13 +1177,13 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
         size: 'large',
         fields: fields,
         primary_action_label: __('Apply Price (Enter)'),
-        primary_action: function(values) {
+        primary_action: function (values) {
             let selected_price = flt(dialog.get_value('final_price'));
             let selected_qty = flt(dialog.get_value('quantity')) || 1.0;
             let is_free_checked = Boolean(dialog.get_value('add_free_item'));
             let free_qty = is_free_checked ? flt(dialog.get_value('free_quantity')) : 0;
             let is_override = Boolean(
-                dialog.get_value('override_min_price') || 
+                dialog.get_value('override_min_price') ||
                 dialog.fields_dict.override_min_price.$input.is(':checked')
             );
 
@@ -1418,7 +1418,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
             }, 120);
         },
         secondary_action_label: __('Cancel / Ignore (Esc)'),
-        secondary_action: function() {
+        secondary_action: function () {
             window.__spa_active_dialog = false;
             if (row) {
                 row.__spa_applying = false;
@@ -1427,7 +1427,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
         }
     });
 
-    dialog.on_hide = function() {
+    dialog.on_hide = function () {
         window.__spa_active_dialog = false;
         if (row) {
             setTimeout(() => {
@@ -1443,10 +1443,10 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
         let $wrapper = dialog.fields_dict.serial_selection_html.$wrapper;
         let batch_field_val = dialog.fields_dict.selected_batch_no ? dialog.get_value('selected_batch_no') : null;
         let chosen_batch = (batch_field_val && String(batch_field_val).trim())
-            || current_batch?.name 
-            || data.batch_no 
-            || row.batch_no 
-            || (batches[0]?.name) 
+            || current_batch?.name
+            || data.batch_no
+            || row.batch_no
+            || (batches[0]?.name)
             || '';
         let serials_list = get_serials_for_batch(chosen_batch);
 
@@ -1547,7 +1547,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
         $wrapper.html(html);
 
         // Bind Chip Clicks
-        $wrapper.find('.spa-serial-chip').on('click', function(e) {
+        $wrapper.find('.spa-serial-chip').on('click', function (e) {
             e.preventDefault();
             let sn = $(this).data('serial');
             if (selected_serials_set.has(sn)) {
@@ -1567,16 +1567,16 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
         });
 
         // Bind Search Input
-        $wrapper.find('.spa-serial-search').on('input', function() {
+        $wrapper.find('.spa-serial-search').on('input', function () {
             let q = $(this).val().toLowerCase().trim();
-            $wrapper.find('.spa-serial-chip').each(function() {
+            $wrapper.find('.spa-serial-chip').each(function () {
                 let sn = String($(this).data('serial')).toLowerCase();
                 $(this).toggle(sn.includes(q));
             });
         });
 
         // Bind Auto-select
-        $wrapper.find('.btn-autoselect-serials').on('click', function(e) {
+        $wrapper.find('.btn-autoselect-serials').on('click', function (e) {
             e.preventDefault();
             user_cleared_serials = false;
             let target_qty = Math.round(flt(dialog.get_value('quantity'))) || 1;
@@ -1591,7 +1591,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
         });
 
         // Bind Clear
-        $wrapper.find('.btn-clear-serials').on('click', function(e) {
+        $wrapper.find('.btn-clear-serials').on('click', function (e) {
             e.preventDefault();
             user_cleared_serials = true;
             selected_serials_set.clear();
@@ -1699,7 +1699,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
     dialog.fields_dict.history_html.$wrapper.html(history_table_html);
 
     // Pick Price Click handler
-    dialog.fields_dict.history_html.$wrapper.find('.btn-pick-price').on('click', function(e) {
+    dialog.fields_dict.history_html.$wrapper.find('.btn-pick-price').on('click', function (e) {
         e.preventDefault();
         let picked_price = flt($(this).data('price'));
         dialog.set_value('final_price', picked_price);
@@ -1732,7 +1732,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
 
     // Helper to get apply button reliably
     function get_apply_btn() {
-        return dialog.$wrapper.find('.modal-footer button').filter(function() {
+        return dialog.$wrapper.find('.modal-footer button').filter(function () {
             return $(this).text().trim().includes('Apply Price') || $(this).hasClass('btn-primary');
         });
     }
@@ -1766,7 +1766,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
     function update_validation_status() {
         let current_final_price = flt(dialog.get_value('final_price'));
         let is_override = Boolean(
-            dialog.get_value('override_min_price') || 
+            dialog.get_value('override_min_price') ||
             dialog.fields_dict.override_min_price.$input.is(':checked')
         );
         let $msg_wrapper = dialog.fields_dict.validation_msg_html.$wrapper;
@@ -1784,7 +1784,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
                         </div>
                     </div>
                 `);
-                $btn.prop('disabled', true).css({'opacity': '0.5', 'cursor': 'not-allowed'});
+                $btn.prop('disabled', true).css({ 'opacity': '0.5', 'cursor': 'not-allowed' });
             } else {
                 $msg_wrapper.html(`
                     <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 8px 12px; margin-top: 10px; display: flex; align-items: center; gap: 8px;">
@@ -1794,12 +1794,12 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
                         </div>
                     </div>
                 `);
-                $btn.prop('disabled', false).css({'opacity': '1', 'cursor': 'pointer'});
+                $btn.prop('disabled', false).css({ 'opacity': '1', 'cursor': 'pointer' });
             }
         } else {
             $msg_wrapper.html('');
             $override_field.hide();
-            $btn.prop('disabled', false).css({'opacity': '1', 'cursor': 'pointer'});
+            $btn.prop('disabled', false).css({ 'opacity': '1', 'cursor': 'pointer' });
         }
 
         update_free_scheme_summary();
@@ -1807,7 +1807,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
 
     // Dynamic Batch Selection change listener
     if (dialog.fields_dict.selected_batch_no) {
-        dialog.fields_dict.selected_batch_no.$input.on('change', function() {
+        dialog.fields_dict.selected_batch_no.$input.on('change', function () {
             let chosen_name = dialog.get_value('selected_batch_no');
             let b = (batches || []).find(item => item.name === chosen_name);
             if (b) {
@@ -1836,18 +1836,18 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
     }
     dialog.fields_dict.margin_value.$input.on('input change', calculate_margin_price);
     dialog.fields_dict.final_price.$input.on('input change', update_validation_status);
-    dialog.fields_dict.quantity.$input.on('input change', function() {
+    dialog.fields_dict.quantity.$input.on('input change', function () {
         update_validation_status();
         render_serial_selector();
     });
     dialog.fields_dict.add_free_item.$input.on('change click', update_validation_status);
     dialog.fields_dict.free_quantity.$input.on('input change', update_validation_status);
-    dialog.fields_dict.override_min_price.$input.on('change click input', function() {
+    dialog.fields_dict.override_min_price.$input.on('change click input', function () {
         setTimeout(update_validation_status, 50);
     });
 
     // Support keyboard Enter key to submit dialog
-    dialog.$wrapper.find('input').on('keydown', function(e) {
+    dialog.$wrapper.find('input').on('keydown', function (e) {
         if (e.key === 'Enter') {
             e.preventDefault();
             dialog.get_primary_btn().trigger('click');
