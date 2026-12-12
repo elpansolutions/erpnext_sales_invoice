@@ -61,7 +61,7 @@ def validate_sales_invoice_delivery_note(doc, method=None, quiet=False):
 			dn_item = frappe.db.get_value(
 				"Delivery Note Item",
 				row.dn_detail,
-				["qty", "batch_no", "item_code", "serial_and_batch_bundle"],
+				["qty", "stock_qty", "uom", "conversion_factor", "batch_no", "item_code", "serial_and_batch_bundle"],
 				as_dict=True,
 			)
 			if dn_item:
@@ -78,7 +78,8 @@ def validate_sales_invoice_delivery_note(doc, method=None, quiet=False):
 					)
 					dn_batches.update(b for b in bundle_batches if b)
 				is_batch_changed = bool(dn_batches and row.batch_no and row.batch_no not in dn_batches)
-				if is_item_changed or is_batch_changed:
+				is_uom_changed = dn_item.uom and row.uom and row.uom != dn_item.uom
+				if is_item_changed or is_batch_changed or is_uom_changed:
 					# Keep row.delivery_note so settlement still knows the source DN to return from,
 					# while clearing dn_detail marks this row as an extra item to be re-delivered.
 					row.dn_detail = None
@@ -87,10 +88,13 @@ def validate_sales_invoice_delivery_note(doc, method=None, quiet=False):
 					cleaned_items.append(row)
 					continue
 
-				# Check remaining unbilled DN item quantity across rows referencing this dn_detail
+				# Check remaining unbilled DN item quantity (normalized to stock_qty if UOM changed)
+				dn_cf = flt(dn_item.conversion_factor or 1.0)
+				row_cf = flt(row.conversion_factor or 1.0)
 				if row.dn_detail not in remaining_dn_qty:
-					remaining_dn_qty[row.dn_detail] = flt(dn_item.qty)
-				avail_dn_qty = max(0.0, remaining_dn_qty[row.dn_detail])
+					remaining_dn_qty[row.dn_detail] = flt(dn_item.stock_qty) if dn_item.stock_qty else (flt(dn_item.qty) * dn_cf)
+				avail_dn_stock_qty = max(0.0, remaining_dn_qty[row.dn_detail])
+				avail_dn_qty = avail_dn_stock_qty / row_cf if row_cf else avail_dn_stock_qty
 
 				if avail_dn_qty <= 0:
 					row.delivery_note = None
@@ -107,7 +111,7 @@ def validate_sales_invoice_delivery_note(doc, method=None, quiet=False):
 					remaining_dn_qty[row.dn_detail] = 0.0
 					# Cap this row at remaining delivered qty
 					row.qty = avail_dn_qty
-					row.stock_qty = avail_dn_qty * flt(row.conversion_factor or 1.0)
+					row.stock_qty = avail_dn_qty * row_cf
 					row.amount = flt(row.qty) * flt(row.rate or 0.0)
 					row.base_amount = flt(row.qty) * flt(row.base_rate or row.rate or 0.0)
 					cleaned_items.append(row)
@@ -116,7 +120,7 @@ def validate_sales_invoice_delivery_note(doc, method=None, quiet=False):
 					excess_row = frappe.copy_doc(row)
 					excess_row.name = None
 					excess_row.qty = excess_qty
-					excess_row.stock_qty = flt(excess_qty) * flt(row.conversion_factor or 1.0)
+					excess_row.stock_qty = flt(excess_qty) * row_cf
 					excess_row.amount = flt(excess_qty) * flt(row.rate or 0.0)
 					excess_row.base_amount = flt(excess_qty) * flt(row.base_rate or row.rate or 0.0)
 					excess_row.delivery_note = None
@@ -128,7 +132,7 @@ def validate_sales_invoice_delivery_note(doc, method=None, quiet=False):
 					items_added.append(excess_row)
 					continue
 
-				remaining_dn_qty[row.dn_detail] -= qty
+				remaining_dn_qty[row.dn_detail] -= qty * row_cf
 
 		cleaned_items.append(row)
 
@@ -186,40 +190,43 @@ def settle_delivery_note_before_submit(doc, method=None):
 			delivered_qty = flt(dni.qty)
 			if delivered_qty <= 0:
 				continue
+			dni_cf = flt(dni.conversion_factor or 1.0)
+			delivered_stock_qty = flt(dni.stock_qty) if dni.stock_qty else (delivered_qty * dni_cf)
 
-			# Calculate already returned qty against this DN item
+			# Calculate already returned stock qty against this DN item
 			already_returned_res = frappe.db.sql(
 				"""
-				SELECT COALESCE(SUM(ABS(dni.qty)), 0)
+				SELECT COALESCE(SUM(ABS(COALESCE(NULLIF(dni.stock_qty, 0), dni.qty * COALESCE(dni.conversion_factor, 1.0)))), 0)
 				FROM `tabDelivery Note Item` dni
 				INNER JOIN `tabDelivery Note` dn ON dni.parent = dn.name
 				WHERE dn.docstatus = 1 AND dn.is_return = 1 AND dni.dn_detail = %s
 				""",
 				dni.name,
 			)
-			already_returned = flt(already_returned_res[0][0]) if already_returned_res else 0.0
+			already_returned_stock = flt(already_returned_res[0][0]) if already_returned_res else 0.0
 
-			# Calculate already billed qty in other submitted non-return invoices
+			# Calculate already billed stock qty in other submitted non-return invoices
 			already_billed_res = frappe.db.sql(
 				"""
-				SELECT COALESCE(SUM(sii.qty), 0)
+				SELECT COALESCE(SUM(COALESCE(NULLIF(sii.stock_qty, 0), sii.qty * COALESCE(sii.conversion_factor, 1.0))), 0)
 				FROM `tabSales Invoice Item` sii
 				INNER JOIN `tabSales Invoice` si ON sii.parent = si.name
 				WHERE si.docstatus = 1 AND si.is_return = 0 AND si.name != %s AND sii.dn_detail = %s
 				""",
 				(doc.name, dni.name),
 			)
-			already_billed = flt(already_billed_res[0][0]) if already_billed_res else 0.0
+			already_billed_stock = flt(already_billed_res[0][0]) if already_billed_res else 0.0
 
-			# Calculate currently billed qty in this invoice
-			current_billed = sum(
-				flt(item.qty)
+			# Calculate currently billed stock qty in this invoice
+			current_billed_stock = sum(
+				flt(item.qty) * flt(item.conversion_factor or 1.0)
 				for item in doc.items
 				if item.dn_detail == dni.name and item.delivery_note == dn_name
 			)
 
-			# Net quantity that needs to be returned to stock
-			qty_to_return = delivered_qty - (already_returned + already_billed + current_billed)
+			# Net quantity (in DN item UOM) that needs to be returned to stock
+			stock_qty_to_return = delivered_stock_qty - (already_returned_stock + already_billed_stock + current_billed_stock)
+			qty_to_return = stock_qty_to_return / dni_cf if dni_cf else stock_qty_to_return
 
 			if qty_to_return > 0.0001:
 				return_items_to_add.append((dni, qty_to_return))
@@ -446,37 +453,40 @@ def get_dn_settlement_preview(doc):
 			delivered_qty = flt(dni.qty)
 			if delivered_qty <= 0:
 				continue
+			dni_cf = flt(dni.conversion_factor or 1.0)
+			delivered_stock_qty = flt(dni.stock_qty) if dni.stock_qty else (delivered_qty * dni_cf)
 
 			already_returned_res = frappe.db.sql(
 				"""
-				SELECT COALESCE(SUM(ABS(dni.qty)), 0)
+				SELECT COALESCE(SUM(ABS(COALESCE(NULLIF(dni.stock_qty, 0), dni.qty * COALESCE(dni.conversion_factor, 1.0)))), 0)
 				FROM `tabDelivery Note Item` dni
 				INNER JOIN `tabDelivery Note` dn ON dni.parent = dn.name
 				WHERE dn.docstatus = 1 AND dn.is_return = 1 AND dni.dn_detail = %s
 				""",
 				dni.name,
 			)
-			already_returned = flt(already_returned_res[0][0]) if already_returned_res else 0.0
+			already_returned_stock = flt(already_returned_res[0][0]) if already_returned_res else 0.0
 
 			already_billed_res = frappe.db.sql(
 				"""
-				SELECT COALESCE(SUM(sii.qty), 0)
+				SELECT COALESCE(SUM(COALESCE(NULLIF(sii.stock_qty, 0), sii.qty * COALESCE(sii.conversion_factor, 1.0))), 0)
 				FROM `tabSales Invoice Item` sii
 				INNER JOIN `tabSales Invoice` si ON sii.parent = si.name
 				WHERE si.docstatus = 1 AND si.is_return = 0 AND si.name != %s AND sii.dn_detail = %s
 				""",
 				(doc.name or "", dni.name),
 			)
-			already_billed = flt(already_billed_res[0][0]) if already_billed_res else 0.0
+			already_billed_stock = flt(already_billed_res[0][0]) if already_billed_res else 0.0
 
-			current_billed = sum(
-				flt(item.qty)
+			current_billed_stock = sum(
+				flt(item.qty) * flt(item.conversion_factor or 1.0)
 				for item in doc.get("items", [])
 				if item.dn_detail == dni.name and item.delivery_note == dn_name
 			)
+			current_billed = current_billed_stock / dni_cf if dni_cf else current_billed_stock
 
-			qty_to_return = delivered_qty - (already_returned + already_billed + current_billed)
-			qty_to_return = max(0.0, qty_to_return)
+			stock_qty_to_return = delivered_stock_qty - (already_returned_stock + already_billed_stock + current_billed_stock)
+			qty_to_return = max(0.0, stock_qty_to_return / dni_cf if dni_cf else stock_qty_to_return)
 
 			total_delivered += delivered_qty
 			total_billed += current_billed
@@ -494,10 +504,14 @@ def get_dn_settlement_preview(doc):
 				"status": "Kept" if qty_to_return == 0 else ("Partially Kept" if current_billed > 0 else "Fully Returned")
 			})
 
-	# Extra items
+	# Extra items (stock items only, matching settle_delivery_note_before_submit)
 	extra_items_list = []
 	for item in doc.get("items", []):
-		if (not item.delivery_note or not item.dn_detail) and flt(item.qty) > 0:
+		if (
+			(not item.delivery_note or not item.dn_detail)
+			and flt(item.qty) > 0
+			and frappe.get_cached_value("Item", item.item_code, "is_stock_item")
+		):
 			qty = flt(item.qty)
 			total_extra += qty
 			total_billed += qty

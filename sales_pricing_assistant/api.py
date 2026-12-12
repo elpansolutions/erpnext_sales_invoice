@@ -3,48 +3,77 @@ from frappe import _
 from frappe.utils import getdate, format_date, flt
 
 
+def _extract_serial_nos(doc):
+    """Collect all serial numbers from item.serial_no (newline/comma-separated) or Serial and Batch Bundle."""
+    serials = set()
+    for item in (doc.items or []):
+        raw = (item.serial_no or "").strip()
+        if raw:
+            for line in raw.replace(",", "\n").splitlines():
+                sn = line.strip()
+                if sn:
+                    serials.add(sn)
+        bundle = getattr(item, "serial_and_batch_bundle", None)
+        if bundle:
+            bundle_serials = frappe.get_all(
+                "Serial and Batch Entry",
+                filters={"parent": bundle},
+                pluck="serial_no",
+            )
+            for sn in bundle_serials:
+                if sn and str(sn).strip():
+                    serials.add(str(sn).strip())
+    return serials
+
+
 def fix_serial_no_status_on_submit(doc, method=None):
     """
-    On Sales Invoice / Delivery Note submit: mark serial numbers referenced
-    in the items as 'Delivered' in tabSerial No if they're still 'Active'.
-    This corrects cases where ERPNext's bundle-based stock update skips the
-    tabSerial No.status field update.
+    On Sales Invoice / Delivery Note submit:
+    - Normal document (is_return=0): mark referenced serial numbers as 'Delivered'.
+    - Return document (is_return=1): restore returned serial numbers back to 'Active'.
     """
-    if doc.is_return:
+    serials = _extract_serial_nos(doc)
+    if not serials:
         return
 
-    serials_to_deliver = set()
-    for item in (doc.items or []):
-        sn = (item.serial_no or '').strip()
-        if sn:
-            serials_to_deliver.add(sn)
-
-    if not serials_to_deliver:
-        return
-
-    for sn in serials_to_deliver:
+    for sn in serials:
         try:
             sn_doc = frappe.db.get_value("Serial No", sn, ["name", "status"], as_dict=True)
-            if sn_doc and sn_doc.get("status") not in ("Delivered", "Consumed", "Expired"):
-                frappe.db.set_value("Serial No", sn, "status", "Delivered")
+            if not sn_doc:
+                continue
+            if doc.is_return:
+                if sn_doc.get("status") == "Delivered":
+                    frappe.db.set_value("Serial No", sn, "status", "Active")
+            else:
+                if sn_doc.get("status") not in ("Delivered", "Consumed", "Expired"):
+                    frappe.db.set_value("Serial No", sn, "status", "Delivered")
         except Exception:
             pass
 
 
 def fix_serial_no_status_on_cancel(doc, method=None):
     """
-    On Sales Invoice / Delivery Note cancel: restore serial numbers back to 'Active'
-    so they can be resold.
+    On Sales Invoice / Delivery Note cancel:
+    - Normal document (is_return=0): restore serial numbers back to 'Active'.
+    - Return document (is_return=1): restore serial numbers back to 'Delivered'.
     """
-    for item in (doc.items or []):
-        sn = (item.serial_no or '').strip()
-        if sn:
-            try:
-                sn_doc = frappe.db.get_value("Serial No", sn, ["name", "status"], as_dict=True)
-                if sn_doc and sn_doc.get("status") == "Delivered":
+    serials = _extract_serial_nos(doc)
+    if not serials:
+        return
+
+    for sn in serials:
+        try:
+            sn_doc = frappe.db.get_value("Serial No", sn, ["name", "status"], as_dict=True)
+            if not sn_doc:
+                continue
+            if doc.is_return:
+                if sn_doc.get("status") == "Active":
+                    frappe.db.set_value("Serial No", sn, "status", "Delivered")
+            else:
+                if sn_doc.get("status") == "Delivered":
                     frappe.db.set_value("Serial No", sn, "status", "Active")
-            except Exception:
-                pass
+        except Exception:
+            pass
 
 def get_saved_sales_invoice_qty(item_code, batch_no=None, warehouse=None, exclude_invoice=None, exclude_doctype=None):
     """

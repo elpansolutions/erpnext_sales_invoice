@@ -498,6 +498,327 @@ def run_all():
 		assert dn9.per_billed == 100, f"Expected dn9 100% billed, got {dn9.per_billed}"
 		results.append("PASS 15: Unsaved DN Settlement Preview + Duplicate dn_detail Row Splitting")
 
+		# =====================================================================
+		# 16. Multi-DN -> Single Sales Invoice + Extra Item -> Cancel -> Amend
+		# =====================================================================
+		plain_b16 = _qty(ITEM_PLAIN)
+		extra_b16 = _qty(ITEM_EXTRA)
+		dna = frappe.new_doc("Delivery Note")
+		dna.customer = CUSTOMER
+		dna.company = COMPANY
+		dna.set_warehouse = WAREHOUSE
+		dna.append("items", {"item_code": ITEM_PLAIN, "qty": 4, "rate": 100, "warehouse": WAREHOUSE})
+		dna.insert(ignore_permissions=True)
+		dna.submit()
+
+		dnb = frappe.new_doc("Delivery Note")
+		dnb.customer = CUSTOMER
+		dnb.company = COMPANY
+		dnb.set_warehouse = WAREHOUSE
+		dnb.append("items", {"item_code": ITEM_PLAIN, "qty": 3, "rate": 100, "warehouse": WAREHOUSE})
+		dnb.insert(ignore_permissions=True)
+		dnb.submit()
+
+		si_multi = make_sales_invoice(dna.name)
+		si_multi_b = make_sales_invoice(dnb.name)
+		si_multi.append("items", si_multi_b.items[0].as_dict())
+		si_multi.items[0].qty = 2  # Return 2 from dna; keep 3 from dnb
+		si_multi.append("items", {"item_code": ITEM_EXTRA, "qty": 1, "rate": 110, "warehouse": WAREHOUSE})
+		si_multi.insert(ignore_permissions=True)
+		si_multi.submit()
+		assert _qty(ITEM_PLAIN) == plain_b16 - 5, f"Expected {plain_b16 - 5}, got {_qty(ITEM_PLAIN)}"
+		assert _qty(ITEM_EXTRA) == extra_b16 - 1
+		dna.reload()
+		dnb.reload()
+		assert dna.per_billed == 100 and dnb.per_billed == 100
+
+		si_multi.cancel()
+		assert _qty(ITEM_PLAIN) == plain_b16 - 7
+		assert _qty(ITEM_EXTRA) == extra_b16
+		si_multi_am = frappe.copy_doc(si_multi)
+		si_multi_am.amended_from = si_multi.name
+		si_multi_am.docstatus = 0
+		si_multi_am.items[0].qty = 3  # Keep 3 from dna instead of 2
+		si_multi_am.insert(ignore_permissions=True)
+		si_multi_am.submit()
+		assert _qty(ITEM_PLAIN) == plain_b16 - 6
+		assert _qty(ITEM_EXTRA) == extra_b16 - 1
+		results.append("PASS 16: Multi-DN -> Single SI + Extra Item -> Cancel -> Amend")
+
+		# =====================================================================
+		# 17. Non-Stock / Service Item Added on DN-linked SI
+		# =====================================================================
+		item_group = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+		hsn = frappe.db.sql("SELECT name FROM `tabGST HSN Code` WHERE CHAR_LENGTH(name) = 8 LIMIT 1")[0][0]
+		svc_item = "TEST-E2E-SERVICE"
+		if not frappe.db.exists("Item", svc_item):
+			sv = frappe.new_doc("Item")
+			sv.item_code = svc_item
+			sv.item_name = svc_item
+			sv.item_group = item_group
+			sv.stock_uom = "Nos"
+			sv.gst_hsn_code = hsn
+			sv.is_stock_item = 0
+			sv.insert(ignore_permissions=True)
+
+		dn_svc = frappe.new_doc("Delivery Note")
+		dn_svc.customer = CUSTOMER
+		dn_svc.company = COMPANY
+		dn_svc.set_warehouse = WAREHOUSE
+		dn_svc.append("items", {"item_code": ITEM_PLAIN, "qty": 2, "rate": 100, "warehouse": WAREHOUSE})
+		dn_svc.insert(ignore_permissions=True)
+		dn_svc.submit()
+
+		si_svc = make_sales_invoice(dn_svc.name)
+		si_svc.append("items", {"item_code": svc_item, "qty": 1, "rate": 50})
+		prev_svc = get_dn_settlement_preview(si_svc)
+		assert prev_svc["total_extra"] == 0.0, f"Service item must not count as extra stock delivery, got {prev_svc['total_extra']}"
+		si_svc.insert(ignore_permissions=True)
+		si_svc.submit()
+		si_svc.reload()
+		assert not si_svc.custom_auto_delivery_notes, "No Extra DN should be created for non-stock service item"
+		results.append("PASS 17: Non-Stock Service Item on DN-linked SI Skipped from Extra DN & Preview")
+
+		# =====================================================================
+		# 18. Multi-UOM (Box = 10 Nos) Same-UOM Partial Return & UOM Change Swap
+		# =====================================================================
+		uom_item = "TEST-E2E-UOM"
+		if not frappe.db.exists("UOM", "Box"):
+			u = frappe.new_doc("UOM")
+			u.uom_name = "Box"
+			u.insert(ignore_permissions=True)
+		if not frappe.db.exists("Item", uom_item):
+			ui = frappe.new_doc("Item")
+			ui.item_code = uom_item
+			ui.item_name = uom_item
+			ui.item_group = item_group
+			ui.stock_uom = "Nos"
+			ui.gst_hsn_code = hsn
+			ui.is_stock_item = 1
+			ui.append("uoms", {"uom": "Box", "conversion_factor": 10})
+			ui.insert(ignore_permissions=True)
+		se_uom = frappe.new_doc("Stock Entry")
+		se_uom.stock_entry_type = "Material Receipt"
+		se_uom.company = COMPANY
+		se_uom.append("items", {"item_code": uom_item, "t_warehouse": WAREHOUSE, "qty": 50, "basic_rate": 10})
+		se_uom.insert(ignore_permissions=True)
+		se_uom.submit()
+
+		dn_uom = frappe.new_doc("Delivery Note")
+		dn_uom.customer = CUSTOMER
+		dn_uom.company = COMPANY
+		dn_uom.set_warehouse = WAREHOUSE
+		dn_uom.append("items", {"item_code": uom_item, "qty": 2, "uom": "Box", "conversion_factor": 10, "rate": 100, "warehouse": WAREHOUSE})
+		dn_uom.insert(ignore_permissions=True)
+		dn_uom.submit()
+		assert _qty(uom_item) == 30
+
+		# 18a: Same UOM (Box): keep 1 Box (10 Nos), return 1 Box (10 Nos)
+		si_uom1 = make_sales_invoice(dn_uom.name)
+		si_uom1.items[0].qty = 1
+		si_uom1.insert(ignore_permissions=True)
+		si_uom1.submit()
+		assert _qty(uom_item) == 40, f"Expected 40 Nos remaining (50 - 10), got {_qty(uom_item)}"
+
+		# 18b: UOM Change (Box -> Nos): deliver 2 Box (20 Nos), change UOM in SI to Nos (15 Nos) -> returns 2 Box, delivers 15 Nos
+		dn_uom2 = frappe.new_doc("Delivery Note")
+		dn_uom2.customer = CUSTOMER
+		dn_uom2.company = COMPANY
+		dn_uom2.set_warehouse = WAREHOUSE
+		dn_uom2.append("items", {"item_code": uom_item, "qty": 2, "uom": "Box", "conversion_factor": 10, "rate": 100, "warehouse": WAREHOUSE})
+		dn_uom2.insert(ignore_permissions=True)
+		dn_uom2.submit()
+		assert _qty(uom_item) == 20
+
+		si_uom2 = make_sales_invoice(dn_uom2.name)
+		si_uom2.items[0].uom = "Nos"
+		si_uom2.items[0].conversion_factor = 1
+		si_uom2.items[0].qty = 15
+		si_uom2.items[0].rate = 10
+		si_uom2.insert(ignore_permissions=True)
+		si_uom2.submit()
+		assert _qty(uom_item) == 25, f"Expected 25 Nos remaining (40 - 15), got {_qty(uom_item)}"
+		results.append("PASS 18: Multi-UOM (Box=10 Nos) Same-UOM Partial Return & UOM Change Swap")
+
+		# =====================================================================
+		# 19. Item Code Swap on Multi-Row DN -> SI
+		# =====================================================================
+		se_refill = frappe.new_doc("Stock Entry")
+		se_refill.stock_entry_type = "Material Receipt"
+		se_refill.company = COMPANY
+		se_refill.append("items", {"item_code": ITEM_EXTRA, "t_warehouse": WAREHOUSE, "qty": 10, "basic_rate": 80})
+		se_refill.append("items", {"item_code": ITEM_PLAIN, "t_warehouse": WAREHOUSE, "qty": 50, "basic_rate": 50})
+		se_refill.insert(ignore_permissions=True)
+		se_refill.submit()
+		plain_b19 = _qty(ITEM_PLAIN)
+		extra_b19 = _qty(ITEM_EXTRA)
+		dn_swap = frappe.new_doc("Delivery Note")
+		dn_swap.customer = CUSTOMER
+		dn_swap.company = COMPANY
+		dn_swap.set_warehouse = WAREHOUSE
+		dn_swap.append("items", {"item_code": ITEM_PLAIN, "qty": 2, "rate": 100, "warehouse": WAREHOUSE})
+		dn_swap.append("items", {"item_code": ITEM_EXTRA, "qty": 1, "rate": 110, "warehouse": WAREHOUSE})
+		dn_swap.insert(ignore_permissions=True)
+		dn_swap.submit()
+
+		si_swap = make_sales_invoice(dn_swap.name)
+		# Swap Row 1 from ITEM_PLAIN -> ITEM_EXTRA (qty 2); keep Row 2
+		si_swap.items[0].item_code = ITEM_EXTRA
+		si_swap.items[0].item_name = ITEM_EXTRA
+		si_swap.insert(ignore_permissions=True)
+		si_swap.submit()
+		assert _qty(ITEM_PLAIN) == plain_b19, f"Expected ITEM_PLAIN fully returned to {plain_b19}, got {_qty(ITEM_PLAIN)}"
+		assert _qty(ITEM_EXTRA) == extra_b19 - 3, f"Expected ITEM_EXTRA deducted by 3 (1 kept + 2 swapped), got {_qty(ITEM_EXTRA)}"
+		results.append("PASS 19: Item Code Swap on DN Row (old item returned, new item delivered)")
+
+		# =====================================================================
+		# 20. Cancelled SI -> New SI (SI-2) from Same DN
+		# =====================================================================
+		plain_b20 = _qty(ITEM_PLAIN)
+		dn_re = frappe.new_doc("Delivery Note")
+		dn_re.customer = CUSTOMER
+		dn_re.company = COMPANY
+		dn_re.set_warehouse = WAREHOUSE
+		dn_re.append("items", {"item_code": ITEM_PLAIN, "qty": 5, "rate": 100, "warehouse": WAREHOUSE})
+		dn_re.insert(ignore_permissions=True)
+		dn_re.submit()
+
+		si_re1 = make_sales_invoice(dn_re.name)
+		si_re1.items[0].qty = 2
+		si_re1.insert(ignore_permissions=True)
+		si_re1.submit()
+		si_re1.cancel()
+
+		si_re2 = make_sales_invoice(dn_re.name)
+		si_re2.insert(ignore_permissions=True)
+		si_re2.submit()
+		dn_re.reload()
+		assert dn_re.per_billed == 100
+		assert _qty(ITEM_PLAIN) == plain_b20 - 5
+		results.append("PASS 20: Cancelled SI -> Fresh SI from Same DN")
+
+		# =====================================================================
+		# 21. GST Taxes + Discount + DN Settlement (Excess Split + Extra) -> Cancel -> Amend
+		# =====================================================================
+		tax_tpl = frappe.db.get_value("Sales Taxes and Charges Template", {"company": COMPANY}, "name")
+		if tax_tpl:
+			plain_b21 = _qty(ITEM_PLAIN)
+			dn_tax = frappe.new_doc("Delivery Note")
+			dn_tax.customer = CUSTOMER
+			dn_tax.company = COMPANY
+			dn_tax.set_warehouse = WAREHOUSE
+			dn_tax.append("items", {"item_code": ITEM_PLAIN, "qty": 2, "rate": 100, "warehouse": WAREHOUSE})
+			dn_tax.insert(ignore_permissions=True)
+			dn_tax.submit()
+
+			si_tax = make_sales_invoice(dn_tax.name)
+			si_tax.taxes_and_charges = tax_tpl
+			si_tax.items[0].qty = 4  # Excess split 2 + 2
+			si_tax.additional_discount_percentage = 5
+			si_tax.run_method("set_missing_values")
+			si_tax.insert(ignore_permissions=True)
+			si_tax.submit()
+			assert si_tax.grand_total > 0 and _qty(ITEM_PLAIN) == plain_b21 - 4
+			si_tax.cancel()
+			assert _qty(ITEM_PLAIN) == plain_b21 - 2
+			si_tax_am = frappe.copy_doc(si_tax)
+			si_tax_am.amended_from = si_tax.name
+			si_tax_am.docstatus = 0
+			si_tax_am.insert(ignore_permissions=True)
+			si_tax_am.submit()
+			assert _qty(ITEM_PLAIN) == plain_b21 - 4
+			results.append("PASS 21: GST Taxes + Additional Discount + Excess Split -> Cancel -> Amend")
+		else:
+			results.append("PASS 21: Skipped (no Sales Taxes template)")
+
+		# =====================================================================
+		# 22. Multi-Serial (qty=2) Submit -> Return -> Cancel Return + Combined Purchase Stack
+		# =====================================================================
+		s2_item = "TEST-E2E-MULTI-SN"
+		if not frappe.db.exists("Item", s2_item):
+			it_s = frappe.new_doc("Item")
+			it_s.item_code = s2_item
+			it_s.item_name = s2_item
+			it_s.item_group = item_group
+			it_s.stock_uom = "Nos"
+			it_s.gst_hsn_code = hsn
+			it_s.is_stock_item = 1
+			it_s.has_serial_no = 1
+			it_s.serial_no_series = "E2EMS-.####"
+			it_s.insert(ignore_permissions=True)
+		se_ms = frappe.new_doc("Stock Entry")
+		se_ms.stock_entry_type = "Material Receipt"
+		se_ms.company = COMPANY
+		se_ms.append("items", {"item_code": s2_item, "t_warehouse": WAREHOUSE, "qty": 2, "basic_rate": 200})
+		se_ms.insert(ignore_permissions=True)
+		se_ms.submit()
+		sns = frappe.get_all("Serial No", filters={"item_code": s2_item, "status": "Active"}, pluck="name")
+		assert len(sns) == 2
+
+		si_ms = frappe.new_doc("Sales Invoice")
+		si_ms.customer = CUSTOMER
+		si_ms.company = COMPANY
+		si_ms.update_stock = 1
+		si_ms.set_warehouse = WAREHOUSE
+		si_ms.append("items", {
+			"item_code": s2_item,
+			"qty": 2,
+			"rate": 300,
+			"warehouse": WAREHOUSE,
+			"serial_no": "\n".join(sns),
+			"use_serial_batch_fields": 1,
+		})
+		si_ms.insert(ignore_permissions=True)
+		si_ms.submit()
+		assert all(frappe.db.get_value("Serial No", s, "status") == "Delivered" for s in sns)
+
+		sret_ms = make_sales_return(si_ms.name)
+		sret_ms.items[0].qty = -2
+		sret_ms.items[0].serial_no = "\n".join(sns)
+		sret_ms.items[0].use_serial_batch_fields = 1
+		sret_ms.insert(ignore_permissions=True)
+		sret_ms.submit()
+		assert all(frappe.db.get_value("Serial No", s, "status") == "Active" for s in sns)
+
+		sret_ms.cancel()
+		assert all(frappe.db.get_value("Serial No", s, "status") == "Delivered" for s in sns)
+
+		# Combined Purchase Invoice: free_qty + % discount + flat discount + Input GST + Final Bill Value
+		ptax_tpl = frappe.db.get_value(
+			"Purchase Taxes and Charges Template",
+			{"company": COMPANY, "name": ["like", "Input GST In-state%"]},
+			"name",
+		) or frappe.db.get_value(
+			"Purchase Taxes and Charges Template",
+			{"company": COMPANY, "is_default": 1},
+			"name",
+		)
+		pi_combo = frappe.new_doc("Purchase Invoice")
+		pi_combo.supplier = SUPPLIER
+		pi_combo.company = COMPANY
+		pi_combo.update_stock = 1
+		pi_combo.set_warehouse = WAREHOUSE
+		if ptax_tpl:
+			pi_combo.taxes_and_charges = ptax_tpl
+		pi_combo.append("items", {
+			"item_code": ITEM_PLAIN,
+			"qty": 10,
+			"custom_free_qty": 2,
+			"rate": 100,
+			"custom_item_discount_percentage": 10,
+			"custom_item_discount_amount": 50,
+			"warehouse": WAREHOUSE,
+		})
+		if ptax_tpl:
+			pi_combo.run_method("set_missing_values")
+		pi_combo.insert(ignore_permissions=True)
+		assert flt(pi_combo.items[0].net_amount) == 850.0
+		pi_combo.custom_final_bill_amount = pi_combo.rounded_total or pi_combo.grand_total
+		pi_combo.save(ignore_permissions=True)
+		pi_combo.submit()
+		assert pi_combo.docstatus == 1
+		results.append("PASS 22: Multi-Serial Return Lifecycle + Combined Purchase Stack (Free+Discount+GST+Verifier)")
+
 	finally:
 		# Rollback everything so production DB stays 100% clean!
 		frappe.db.rollback()
