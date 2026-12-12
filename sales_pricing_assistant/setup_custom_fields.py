@@ -145,6 +145,7 @@ CUSTOM_FIELDS = {
             "insert_after": "custom_dn_settlement_section",
             "read_only": 1,
             "allow_on_submit": 1,
+            "no_copy": 1,
         },
         {
             "fieldname": "custom_auto_return_notes",
@@ -153,6 +154,7 @@ CUSTOM_FIELDS = {
             "insert_after": "custom_dn_settlement_status",
             "read_only": 1,
             "allow_on_submit": 1,
+            "no_copy": 1,
         },
         {
             "fieldname": "custom_auto_delivery_notes",
@@ -161,6 +163,7 @@ CUSTOM_FIELDS = {
             "insert_after": "custom_auto_return_notes",
             "read_only": 1,
             "allow_on_submit": 1,
+            "no_copy": 1,
         },
     ],
     "Sales Order": [
@@ -215,6 +218,7 @@ CUSTOM_FIELDS = {
             "insert_after": "custom_dn_settlement_section",
             "read_only": 1,
             "allow_on_submit": 1,
+            "no_copy": 1,
         },
         {
             "fieldname": "custom_auto_return_notes",
@@ -223,6 +227,7 @@ CUSTOM_FIELDS = {
             "insert_after": "custom_dn_settlement_status",
             "read_only": 1,
             "allow_on_submit": 1,
+            "no_copy": 1,
         },
         {
             "fieldname": "custom_auto_delivery_notes",
@@ -231,6 +236,7 @@ CUSTOM_FIELDS = {
             "insert_after": "custom_auto_return_notes",
             "read_only": 1,
             "allow_on_submit": 1,
+            "no_copy": 1,
         },
     ],
     "Delivery Note": [
@@ -285,6 +291,7 @@ CUSTOM_FIELDS = {
             "insert_after": "custom_dn_settlement_section",
             "read_only": 1,
             "allow_on_submit": 1,
+            "no_copy": 1,
         },
         {
             "fieldname": "custom_auto_return_notes",
@@ -293,6 +300,7 @@ CUSTOM_FIELDS = {
             "insert_after": "custom_dn_settlement_status",
             "read_only": 1,
             "allow_on_submit": 1,
+            "no_copy": 1,
         },
         {
             "fieldname": "custom_auto_delivery_notes",
@@ -301,6 +309,7 @@ CUSTOM_FIELDS = {
             "insert_after": "custom_auto_return_notes",
             "read_only": 1,
             "allow_on_submit": 1,
+            "no_copy": 1,
         },
     ],
 }

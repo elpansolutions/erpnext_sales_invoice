@@ -5,7 +5,7 @@ from frappe.utils import flt, cstr, cint
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 
 
-def validate_sales_invoice_delivery_note(doc, method=None):
+def validate_sales_invoice_delivery_note(doc, method=None, quiet=False):
 	"""
 	Validates Sales Invoice when items are linked to a Delivery Note:
 	1. Ensures update_stock is 0 if items come from a Delivery Note.
@@ -17,6 +17,18 @@ def validate_sales_invoice_delivery_note(doc, method=None):
 	if doc.is_return or not doc.get("items"):
 		return
 
+	# Clear stale settlement metadata on draft/amended invoices
+	if doc.docstatus == 0 and doc.get("amended_from"):
+		doc.custom_dn_settlement_status = None
+		doc.custom_auto_return_notes = None
+		doc.custom_auto_delivery_notes = None
+
+	# Clear stale links to cancelled Delivery Notes (e.g. when amending a cancelled Sales Invoice)
+	for row in doc.items:
+		if row.delivery_note and frappe.db.get_value("Delivery Note", row.delivery_note, "docstatus") == 2:
+			row.delivery_note = None
+			row.dn_detail = None
+
 	has_dn_linked = any(item.delivery_note for item in doc.items)
 	if not has_dn_linked:
 		return
@@ -25,18 +37,20 @@ def validate_sales_invoice_delivery_note(doc, method=None):
 	# and settlement will handle return and extra stock movements automatically.
 	if cint(doc.update_stock) == 1:
 		doc.update_stock = 0
-		frappe.msgprint(
-			_(
-				"Note: 'Update Stock' was unchecked because this invoice is linked to Delivery Note(s). "
-				"Stock returns for unkept items and deliveries for extra items will be handled automatically upon submission."
-			),
-			indicator="orange",
-			alert=True,
-		)
+		if not quiet:
+			frappe.msgprint(
+				_(
+					"Note: 'Update Stock' was unchecked because this invoice is linked to Delivery Note(s). "
+					"Stock returns for unkept items and deliveries for extra items will be handled automatically upon submission."
+				),
+				indicator="orange",
+				alert=True,
+			)
 
 	# Clean up zero-qty rows and split excess quantities
 	cleaned_items = []
 	items_added = []
+	remaining_dn_qty = {}
 
 	for row in doc.items:
 		qty = flt(row.qty)
@@ -44,25 +58,56 @@ def validate_sales_invoice_delivery_note(doc, method=None):
 			continue  # Exclude row with 0 or negative qty; will be treated as fully returned
 
 		if row.delivery_note and row.dn_detail:
-			dn_item = frappe.db.get_value("Delivery Note Item", row.dn_detail, ["qty", "batch_no", "item_code"], as_dict=True)
+			dn_item = frappe.db.get_value(
+				"Delivery Note Item",
+				row.dn_detail,
+				["qty", "batch_no", "item_code", "serial_and_batch_bundle"],
+				as_dict=True,
+			)
 			if dn_item:
 				# If item_code or batch was changed from the original delivered item
 				is_item_changed = dn_item.item_code and row.item_code and row.item_code != dn_item.item_code
-				is_batch_changed = dn_item.batch_no and row.batch_no and row.batch_no != dn_item.batch_no
+				dn_batches = set()
+				if dn_item.batch_no:
+					dn_batches.add(dn_item.batch_no)
+				elif dn_item.serial_and_batch_bundle:
+					bundle_batches = frappe.get_all(
+						"Serial and Batch Entry",
+						filters={"parent": dn_item.serial_and_batch_bundle},
+						pluck="batch_no",
+					)
+					dn_batches.update(b for b in bundle_batches if b)
+				is_batch_changed = bool(dn_batches and row.batch_no and row.batch_no not in dn_batches)
 				if is_item_changed or is_batch_changed:
+					# Keep row.delivery_note so settlement still knows the source DN to return from,
+					# while clearing dn_detail marks this row as an extra item to be re-delivered.
 					row.dn_detail = None
 					row.sales_order = None
 					row.so_detail = None
 					cleaned_items.append(row)
 					continue
 
-				# Check original DN item quantity
-				dn_qty = flt(dn_item.qty)
-				if qty > dn_qty:
-					excess_qty = qty - dn_qty
-					# Cap this row at delivered qty
-					row.qty = dn_qty
-					row.stock_qty = dn_qty * flt(row.conversion_factor or 1.0)
+				# Check remaining unbilled DN item quantity across rows referencing this dn_detail
+				if row.dn_detail not in remaining_dn_qty:
+					remaining_dn_qty[row.dn_detail] = flt(dn_item.qty)
+				avail_dn_qty = max(0.0, remaining_dn_qty[row.dn_detail])
+
+				if avail_dn_qty <= 0:
+					row.delivery_note = None
+					row.dn_detail = None
+					row.sales_order = None
+					row.so_detail = None
+					if hasattr(row, "custom_free_qty"):
+						row.custom_free_qty = 0
+					cleaned_items.append(row)
+					continue
+
+				if qty > avail_dn_qty:
+					excess_qty = qty - avail_dn_qty
+					remaining_dn_qty[row.dn_detail] = 0.0
+					# Cap this row at remaining delivered qty
+					row.qty = avail_dn_qty
+					row.stock_qty = avail_dn_qty * flt(row.conversion_factor or 1.0)
 					row.amount = flt(row.qty) * flt(row.rate or 0.0)
 					row.base_amount = flt(row.qty) * flt(row.base_rate or row.rate or 0.0)
 					cleaned_items.append(row)
@@ -83,20 +128,23 @@ def validate_sales_invoice_delivery_note(doc, method=None):
 					items_added.append(excess_row)
 					continue
 
+				remaining_dn_qty[row.dn_detail] -= qty
+
 		cleaned_items.append(row)
 
 	if items_added:
 		cleaned_items.extend(items_added)
 		for idx, it in enumerate(cleaned_items):
 			it.idx = idx + 1
-		frappe.msgprint(
-			_(
-				"Quantities exceeding the original Delivery Note were automatically split into extra item rows. "
-				"These extra items will be delivered automatically upon submission."
-			),
-			indicator="blue",
-			alert=True,
-		)
+		if not quiet:
+			frappe.msgprint(
+				_(
+					"Quantities exceeding the original Delivery Note were automatically split into extra item rows. "
+					"These extra items will be delivered automatically upon submission."
+				),
+				indicator="blue",
+				alert=True,
+			)
 
 	doc.items = cleaned_items
 
@@ -130,6 +178,8 @@ def settle_delivery_note_before_submit(doc, method=None):
 			continue
 
 		dn = frappe.get_doc("Delivery Note", dn_name)
+		if dn.docstatus != 1:
+			continue
 		return_items_to_add = []
 
 		for dni in dn.items:
@@ -149,12 +199,13 @@ def settle_delivery_note_before_submit(doc, method=None):
 			)
 			already_returned = flt(already_returned_res[0][0]) if already_returned_res else 0.0
 
-			# Calculate already billed qty in other submitted invoices
+			# Calculate already billed qty in other submitted non-return invoices
 			already_billed_res = frappe.db.sql(
 				"""
-				SELECT COALESCE(SUM(qty), 0)
-				FROM `tabSales Invoice Item`
-				WHERE docstatus = 1 AND parent != %s AND dn_detail = %s
+				SELECT COALESCE(SUM(sii.qty), 0)
+				FROM `tabSales Invoice Item` sii
+				INNER JOIN `tabSales Invoice` si ON sii.parent = si.name
+				WHERE si.docstatus = 1 AND si.is_return = 0 AND si.name != %s AND sii.dn_detail = %s
 				""",
 				(doc.name, dni.name),
 			)
@@ -182,16 +233,18 @@ def settle_delivery_note_before_submit(doc, method=None):
 			for row in ret_dn.items:
 				if row.dn_detail in return_map:
 					ret_qty = return_map[row.dn_detail]
+					orig_qty = abs(flt(row.qty))
 					row.qty = -flt(ret_qty)
 					row.stock_qty = -flt(ret_qty) * flt(row.conversion_factor or 1.0)
 					row.amount = -flt(ret_qty) * flt(row.rate or 0.0)
 					row.base_amount = -flt(ret_qty) * flt(row.base_rate or row.rate or 0.0)
 					if hasattr(row, "custom_free_qty") and flt(row.custom_free_qty) != 0:
-						free_ratio = abs(flt(row.custom_free_qty)) / flt(row.qty) if flt(row.qty) != 0 else 0
+						free_ratio = abs(flt(row.custom_free_qty)) / orig_qty if orig_qty > 0 else 0
 						row.custom_free_qty = -abs(flt(ret_qty * free_ratio))
 					valid_ret_items.append(row)
 
 			ret_dn.items = valid_ret_items
+			ret_dn.set_posting_time = 1
 			ret_dn.posting_date = doc.posting_date
 			ret_dn.posting_time = doc.posting_time
 			ret_dn.remarks = (
@@ -220,6 +273,7 @@ def settle_delivery_note_before_submit(doc, method=None):
 		extra_dn = frappe.new_doc("Delivery Note")
 		extra_dn.customer = doc.customer
 		extra_dn.company = doc.company
+		extra_dn.set_posting_time = 1
 		extra_dn.posting_date = doc.posting_date
 		extra_dn.posting_time = doc.posting_time
 		extra_dn.set_warehouse = doc.set_warehouse or extra_items[0].warehouse
@@ -238,6 +292,8 @@ def settle_delivery_note_before_submit(doc, method=None):
 			dni.warehouse = item.warehouse or extra_dn.set_warehouse
 			dni.batch_no = item.batch_no
 			dni.serial_no = item.serial_no
+			if hasattr(dni, "use_serial_batch_fields") and (dni.batch_no or dni.serial_no):
+				dni.use_serial_batch_fields = 1
 			dni.uom = item.uom
 			dni.stock_uom = item.stock_uom
 			dni.conversion_factor = item.conversion_factor or 1.0
@@ -340,6 +396,19 @@ def settle_delivery_note_on_cancel(doc, method=None):
 					f"Cancelled auto-created Extra Delivery Note <b>{extra_name}</b> upon cancellation of this invoice.",
 				)
 
+		# Clear links on Sales Invoice Item rows pointing to the cancelled Extra Delivery Note
+		# so amending this Sales Invoice does not fail with CancelledLinkError.
+		for row in doc.get("items", []):
+			if row.delivery_note == extra_name:
+				row.delivery_note = None
+				row.dn_detail = None
+				frappe.db.set_value(
+					"Sales Invoice Item",
+					row.name,
+					{"delivery_note": None, "dn_detail": None},
+					update_modified=False,
+				)
+
 
 @frappe.whitelist()
 def get_dn_settlement_preview(doc):
@@ -350,6 +419,10 @@ def get_dn_settlement_preview(doc):
 	"""
 	if isinstance(doc, str):
 		doc = frappe.get_doc(json.loads(doc))
+	else:
+		doc = frappe.get_doc(doc.as_dict())
+
+	validate_sales_invoice_delivery_note(doc, quiet=True)
 
 	linked_dns = list(dict.fromkeys(item.delivery_note for item in doc.get("items", []) if item.delivery_note))
 	if not linked_dns:
@@ -387,9 +460,10 @@ def get_dn_settlement_preview(doc):
 
 			already_billed_res = frappe.db.sql(
 				"""
-				SELECT COALESCE(SUM(qty), 0)
-				FROM `tabSales Invoice Item`
-				WHERE docstatus = 1 AND parent != %s AND dn_detail = %s
+				SELECT COALESCE(SUM(sii.qty), 0)
+				FROM `tabSales Invoice Item` sii
+				INNER JOIN `tabSales Invoice` si ON sii.parent = si.name
+				WHERE si.docstatus = 1 AND si.is_return = 0 AND si.name != %s AND sii.dn_detail = %s
 				""",
 				(doc.name or "", dni.name),
 			)
