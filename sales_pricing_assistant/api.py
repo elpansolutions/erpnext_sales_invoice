@@ -273,6 +273,85 @@ def get_purchase_and_landed_cost(item_code, batch_name=None, clean_batch_id=None
 
 
 @frappe.whitelist()
+def get_last_5_purchase_invoices(item_code):
+    """
+    Returns the last 5 submitted (non-return) Purchase Invoices for an item,
+    including invoice no, supplier invoice date/number, qty, price, batch, and serial numbers.
+    """
+    if not item_code:
+        return []
+
+    rows = frappe.db.sql(
+        """
+        SELECT
+            pi.name AS voucher_no,
+            pi.bill_no,
+            pi.bill_date,
+            pi.posting_date,
+            pi.supplier,
+            pii.qty,
+            pii.custom_free_qty,
+            pii.uom,
+            pii.rate,
+            pii.net_rate,
+            pii.batch_no,
+            pii.custom_batch_id_all,
+            pii.serial_no,
+            pii.serial_and_batch_bundle
+        FROM `tabPurchase Invoice Item` pii
+        INNER JOIN `tabPurchase Invoice` pi ON pii.parent = pi.name
+        WHERE pi.docstatus = 1
+          AND pi.is_return = 0
+          AND pii.item_code = %(item_code)s
+        ORDER BY pi.posting_date DESC, pi.creation DESC
+        LIMIT 5
+        """,
+        {"item_code": item_code},
+        as_dict=True,
+    )
+
+    for r in rows:
+        r["bill_date_formatted"] = format_date(r["bill_date"]) if r.get("bill_date") else ""
+        r["posting_date_formatted"] = format_date(r["posting_date"]) if r.get("posting_date") else ""
+
+        # Resolve batch display
+        batch_display = r.get("custom_batch_id_all") or ""
+        if not batch_display and r.get("batch_no"):
+            batch_display = frappe.db.get_value("Batch", r["batch_no"], "custom_batch_id_all") or r["batch_no"]
+        if not batch_display and r.get("serial_and_batch_bundle"):
+            bundle_batches = frappe.get_all(
+                "Serial and Batch Entry",
+                filters={"parent": r["serial_and_batch_bundle"]},
+                pluck="batch_no",
+            )
+            clean_batches = []
+            for b in dict.fromkeys(b for b in bundle_batches if b):
+                clean_b = frappe.db.get_value("Batch", b, "custom_batch_id_all") or b
+                clean_batches.append(clean_b)
+            batch_display = ", ".join(clean_batches)
+        r["batch_display"] = batch_display
+
+        # Resolve serial numbers
+        serials = []
+        raw_sn = (r.get("serial_no") or "").strip()
+        if raw_sn:
+            for line in raw_sn.replace(",", "\n").splitlines():
+                s = line.strip()
+                if s:
+                    serials.append(s)
+        elif r.get("serial_and_batch_bundle"):
+            bundle_serials = frappe.get_all(
+                "Serial and Batch Entry",
+                filters={"parent": r["serial_and_batch_bundle"]},
+                pluck="serial_no",
+            )
+            serials = [str(s).strip() for s in bundle_serials if s and str(s).strip()]
+        r["serial_display"] = ", ".join(serials)
+
+    return rows
+
+
+@frappe.whitelist()
 def get_pricing_details(customer, item_code, batch_no=None, company=None, warehouse=None, exclude_invoice=None):
     """
     Returns:
@@ -512,7 +591,8 @@ def get_pricing_details(customer, item_code, batch_no=None, company=None, wareho
         "minimum_selling_price": float(final_min_price),
         "standard_rate": float(item_doc.get("standard_rate") or 0.0),
         "batches": batches,
-        "history": history
+        "history": history,
+        "purchase_history": get_last_5_purchase_invoices(item_code),
     }
 
 

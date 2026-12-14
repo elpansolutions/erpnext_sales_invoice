@@ -3,6 +3,21 @@ from frappe.utils import flt
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 CUSTOM_FIELDS = {
+    "Item": [
+        {
+            "fieldname": "custom_last_5_purchases_section",
+            "label": "Last 5 Purchase Invoices",
+            "fieldtype": "Section Break",
+            "insert_after": "minimum_selling_price",
+            "collapsible": 0,
+        },
+        {
+            "fieldname": "custom_last_5_purchases_html",
+            "label": "Last 5 Purchase Invoices",
+            "fieldtype": "HTML",
+            "insert_after": "custom_last_5_purchases_section",
+        },
+    ],
     "Sales Invoice Item": [
         {
             "fieldname": "custom_free_qty",

@@ -1087,6 +1087,16 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
             fieldtype: 'HTML'
         },
         {
+            fieldname: 'section_purchase_history',
+            fieldtype: 'Section Break',
+            label: __('Last 5 Purchase Invoices'),
+            collapsible: 1
+        },
+        {
+            fieldname: 'purchase_history_html',
+            fieldtype: 'HTML'
+        },
+        {
             fieldname: 'section_strategy',
             fieldtype: 'Section Break',
             label: __('Pricing Calculation & Options')
@@ -1705,6 +1715,61 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
         dialog.set_value('final_price', picked_price);
         update_validation_status();
     });
+
+    // Last 5 Purchase Invoices Table
+    let purchase_history_html = '';
+    if (data.purchase_history && data.purchase_history.length > 0) {
+        purchase_history_html = `
+            <div style="border: 1px solid #e2e8f0; border-radius: 8px; overflow-x: auto; margin-bottom: 12px;">
+                <table class="table table-bordered table-hover" style="margin-bottom: 0; font-size: 12px;">
+                    <thead style="background: #f8fafc;">
+                        <tr>
+                            <th style="padding: 8px 10px; width: 36px;">#</th>
+                            <th style="padding: 8px 10px;">Invoice No</th>
+                            <th style="padding: 8px 10px;">Supplier Inv Date</th>
+                            <th style="padding: 8px 10px;">Supplier Inv No</th>
+                            <th style="padding: 8px 10px; text-align: right;">Qty</th>
+                            <th style="padding: 8px 10px; text-align: right;">Price</th>
+                            <th style="padding: 8px 10px;">Batch</th>
+                            <th style="padding: 8px 10px;">Serial No</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+        `;
+        data.purchase_history.forEach((p, index) => {
+            let free_q = flt(p.custom_free_qty || 0);
+            let qty_text = `${format_number(p.qty)} ${frappe.utils.escape_html(p.uom || '')}${free_q > 0 ? ` <span class="text-muted">(+${format_number(free_q)} Free)</span>` : ''}`;
+            let rate_val = flt(p.rate || 0);
+            let net_val = flt(p.net_rate || 0);
+            let price_html = (net_val > 0 && Math.abs(net_val - rate_val) > 0.01)
+                ? `${currency} ${format_currency(rate_val, currency)}<br><small class="text-muted">Net: ${currency} ${format_currency(net_val, currency)}</small>`
+                : `${currency} ${format_currency(rate_val, currency)}`;
+            purchase_history_html += `
+                <tr>
+                    <td style="padding: 7px 10px; font-weight: 600; color: #64748b;">${index + 1}</td>
+                    <td style="padding: 7px 10px;"><a href="/app/purchase-invoice/${frappe.utils.escape_html(p.voucher_no)}" target="_blank" style="font-weight: 600;">${frappe.utils.escape_html(p.voucher_no)}</a></td>
+                    <td style="padding: 7px 10px; color: #475569;">${frappe.utils.escape_html(p.bill_date_formatted || '-')}</td>
+                    <td style="padding: 7px 10px; color: #475569;">${frappe.utils.escape_html(p.bill_no || '-')}</td>
+                    <td style="padding: 7px 10px; text-align: right; color: #475569;">${qty_text}</td>
+                    <td style="padding: 7px 10px; text-align: right; font-weight: 700; color: #0f172a;">${price_html}</td>
+                    <td style="padding: 7px 10px; color: #475569;">${frappe.utils.escape_html(p.batch_display || '-')}</td>
+                    <td style="padding: 7px 10px; color: #475569; max-width: 160px; word-break: break-word;">${frappe.utils.escape_html(p.serial_display || '-')}</td>
+                </tr>
+            `;
+        });
+        purchase_history_html += `
+                    </tbody>
+                </table>
+            </div>
+        `;
+    } else {
+        purchase_history_html = `
+            <div style="background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 14px; text-align: center; color: #64748b; font-size: 13px; margin-bottom: 12px;">
+                No prior Purchase Invoices found for this product.
+            </div>
+        `;
+    }
+    dialog.fields_dict.purchase_history_html.$wrapper.html(purchase_history_html);
 
     // Calculate Price from Margin
     function calculate_margin_price() {
