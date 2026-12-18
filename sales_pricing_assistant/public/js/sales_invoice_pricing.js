@@ -728,6 +728,21 @@ const sales_item_handlers = {
         }
     },
 
+    price_list_rate: function (frm, cdt, cdn) {
+        let row = locals[cdt]?.[cdn];
+        if (!row || row.__spa_applying) return;
+        row.__spa_discount_changing = true;
+        setTimeout(() => {
+            let cur = locals[cdt]?.[cdn];
+            if (cur) {
+                cur.__spa_discount_changing = false;
+                if (flt(cur.discount_percentage) === 0 && flt(cur.discount_amount) === 0) {
+                    cur.__custom_rate_applied = flt(cur.rate);
+                }
+            }
+        }, 500);
+    },
+
     discount_percentage: function (frm, cdt, cdn) {
         let row = locals[cdt]?.[cdn];
         if (!row || row.__spa_applying) return;
@@ -1258,6 +1273,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
                 frappe.model.set_value(cdt, cdn, 'rate', selected_price);
                 frappe.model.set_value(cdt, cdn, 'price_list_rate', selected_price);
                 frappe.model.set_value(cdt, cdn, 'discount_percentage', 0);
+                frappe.model.set_value(cdt, cdn, 'discount_amount', 0);
 
                 if (frappe.meta.has_field(cdt, 'serial_no')) {
                     frappe.model.set_value(cdt, cdn, 'serial_no', selected_serials[0]);
@@ -1352,6 +1368,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
                 frappe.model.set_value(cdt, cdn, 'rate', selected_price);
                 frappe.model.set_value(cdt, cdn, 'price_list_rate', selected_price);
                 frappe.model.set_value(cdt, cdn, 'discount_percentage', 0);
+                frappe.model.set_value(cdt, cdn, 'discount_amount', 0);
 
                 if (chosen_batch_name) {
                     frappe.model.set_value(cdt, cdn, 'batch_no', chosen_batch_name);
@@ -1666,7 +1683,9 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
                             <th style="padding: 8px 10px;">Batch</th>
                             <th style="padding: 8px 10px; text-align: right;">Qty</th>
                             <th style="padding: 8px 10px; text-align: right;">MRP</th>
-                            <th style="padding: 8px 10px; text-align: right;">Sold Price</th>
+                            <th style="padding: 8px 10px; text-align: right;">Price List Rate</th>
+                            <th style="padding: 8px 10px; text-align: center;">Disc.</th>
+                            <th style="padding: 8px 10px; text-align: right;">After Disc.</th>
                             <th style="padding: 8px 10px; text-align: center; width: 95px;">Action</th>
                         </tr>
                     </thead>
@@ -1677,6 +1696,16 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
             let hist_batch_clean = h.custom_batch_id_all || h.batch_no || '-';
             let hist_mrp = flt(h.mrp || h.custom_mrp || 0);
             let hist_mrp_display = hist_mrp > 0 ? `${currency} ${format_currency(hist_mrp, currency)}` : '-';
+            let hist_orig_price = flt(h.original_rate || h.rate || 0);
+            let hist_net_price = flt(h.rate || 0);
+            let hist_disc_pct = Math.abs(flt(h.discount_percentage || 0));
+            let hist_disc_amt = Math.abs(flt(h.discount_amount || 0));
+            let hist_disc_display = '-';
+            if (hist_disc_pct > 0) {
+                hist_disc_display = `${hist_disc_pct}%`;
+            } else if (hist_disc_amt > 0) {
+                hist_disc_display = `${currency} ${format_currency(hist_disc_amt, currency)}`;
+            }
             history_table_html += `
                 <tr>
                     <td style="padding: 7px 10px; font-weight: 600; color: #64748b;">${index + 1}</td>
@@ -1684,9 +1713,11 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
                     <td style="padding: 7px 10px; color: #475569;">${frappe.utils.escape_html(hist_batch_clean)}</td>
                     <td style="padding: 7px 10px; text-align: right; color: #475569;">${format_number(h.qty)} ${frappe.utils.escape_html(h.uom || '')}</td>
                     <td style="padding: 7px 10px; text-align: right; font-weight: 600; color: #166534;">${hist_mrp_display}</td>
-                    <td style="padding: 7px 10px; text-align: right; font-weight: 700; color: #0f172a;">${currency} ${format_currency(h.rate, currency)}</td>
+                    <td style="padding: 7px 10px; text-align: right; font-weight: 700; color: #0f172a;">${currency} ${format_currency(hist_orig_price, currency)}</td>
+                    <td style="padding: 7px 10px; text-align: center; color: #b45309; font-weight: 600;">${hist_disc_display}</td>
+                    <td style="padding: 7px 10px; text-align: right; font-weight: 600; color: #475569;">${currency} ${format_currency(hist_net_price, currency)}</td>
                     <td style="padding: 5px 10px; text-align: center;">
-                        <button type="button" class="btn btn-xs btn-primary btn-pick-price" data-price="${flt(h.rate)}" style="font-size: 11px; padding: 2px 8px;">
+                        <button type="button" class="btn btn-xs btn-primary btn-pick-price" data-price="${hist_orig_price}" style="font-size: 11px; padding: 2px 8px;">
                             Use Price
                         </button>
                     </td>

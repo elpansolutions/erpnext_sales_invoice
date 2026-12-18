@@ -441,6 +441,66 @@ def configure_overbilling_allowance():
         frappe.db.set_single_value("Accounts Settings", "over_billing_allowance", 100.0)
         frappe.db.commit()
 
+def configure_sales_invoice_item_pricing_columns():
+    """Add Original Price (price_list_rate) and discount columns to Sales Invoice Item without altering existing columns or their sizes."""
+    import json
+    from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+    dt = "Sales Invoice Item"
+    # Remove any label overrides on standard price_list_rate / rate so standard ERPNext labels stay intact
+    for ps_name in (f"{dt}-rate-label", f"{dt}-price_list_rate-label"):
+        if frappe.db.exists("Property Setter", ps_name):
+            frappe.delete_doc("Property Setter", ps_name, force=1, ignore_permissions=True)
+
+    props = [
+        ("discount_and_margin", "hidden", 0, "Check"),
+        ("price_list_rate", "in_list_view", 1, "Check"),
+        ("price_list_rate", "columns", 1, "Int"),
+        ("discount_percentage", "in_list_view", 1, "Check"),
+        ("discount_percentage", "columns", 1, "Int"),
+        ("discount_percentage", "label", "Disc %", "Data"),
+        ("discount_amount", "in_list_view", 1, "Check"),
+        ("discount_amount", "columns", 1, "Int"),
+        ("discount_amount", "label", "Disc Amt", "Data"),
+    ]
+    for fieldname, prop, val, prop_type in props:
+        make_property_setter(dt, fieldname, prop, val, prop_type, validate_fields_for_doctype=False)
+
+    # For users with saved GridView preferences on Sales Invoice, append price_list_rate
+    # only if missing, preserving all existing columns and their sizes.
+    user_settings_rows = frappe.db.sql(
+        "SELECT user, data FROM `__UserSettings` WHERE doctype = 'Sales Invoice'",
+        as_dict=True,
+    )
+    for row in user_settings_rows:
+        if not row.get("data"):
+            continue
+        try:
+            data = json.loads(row["data"])
+        except Exception:
+            continue
+        gv = data.get("GridView")
+        if not isinstance(gv, dict) or dt not in gv or not isinstance(gv[dt], list):
+            continue
+        cols = gv[dt]
+        if any(c.get("fieldname") == "price_list_rate" for c in cols if isinstance(c, dict)):
+            continue
+        new_col = {"fieldname": "price_list_rate", "columns": 2, "sticky": 0}
+        rate_idx = next((i for i, c in enumerate(cols) if isinstance(c, dict) and c.get("fieldname") == "rate"), None)
+        if rate_idx is not None:
+            cols.insert(rate_idx, new_col)
+        else:
+            cols.append(new_col)
+        frappe.db.sql(
+            "UPDATE `__UserSettings` SET data = %s WHERE user = %s AND doctype = 'Sales Invoice'",
+            (json.dumps(data), row["user"]),
+        )
+
+    frappe.db.commit()
+    frappe.clear_cache(doctype=dt)
+    frappe.clear_cache(doctype="Sales Invoice")
+
+
 def setup_custom_fields():
     remove_legacy_custom_remarks()
     create_custom_fields(CUSTOM_FIELDS, ignore_validate=True)
@@ -456,6 +516,7 @@ def setup_custom_fields():
     frappe.db.commit()
     configure_allow_on_submit_fields()
     configure_overbilling_allowance()
+    configure_sales_invoice_item_pricing_columns()
     sync_print_formats()
     sync_sales_invoice_client_scripts()
 

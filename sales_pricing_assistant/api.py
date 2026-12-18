@@ -385,6 +385,10 @@ def get_pricing_details(customer, item_code, batch_no=None, company=None, wareho
             sii.custom_batch_id_all,
             sii.qty,
             sii.uom,
+            sii.price_list_rate,
+            sii.rate_with_margin,
+            sii.discount_percentage,
+            sii.discount_amount,
             sii.rate,
             sii.base_rate,
             sii.custom_mrp
@@ -402,6 +406,20 @@ def get_pricing_details(customer, item_code, batch_no=None, company=None, wareho
         if h.get("batch_no") and not h.get("custom_batch_id_all"):
             h["custom_batch_id_all"] = frappe.db.get_value("Batch", h["batch_no"], "custom_batch_id_all") or h["batch_no"]
         
+        # Determine Original Price (before item discount) matching print_v4.html logic
+        disc_pct = abs(flt(h.get("discount_percentage") or 0.0))
+        disc_amt = abs(flt(h.get("discount_amount") or 0.0))
+        net_rate = abs(flt(h.get("rate") or 0.0))
+        orig_rate = net_rate
+        if disc_pct > 0.0 or disc_amt > 0.0:
+            rwm = abs(flt(h.get("rate_with_margin") or 0.0))
+            plr = abs(flt(h.get("price_list_rate") or 0.0))
+            if rwm > orig_rate:
+                orig_rate = rwm
+            elif plr > orig_rate:
+                orig_rate = plr
+        h["original_rate"] = orig_rate
+
         # Determine MRP
         h_mrp = flt(h.get("custom_mrp") or 0.0)
         if h_mrp <= 0 and h.get("batch_no") and batch_mrp_col:
