@@ -5,19 +5,32 @@ from frappe.utils import flt, cstr, cint
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 
 
+def _get_already_returned_stock(dni_name):
+	already_returned_res = frappe.db.sql(
+		"""
+		SELECT COALESCE(SUM(ABS(COALESCE(NULLIF(dni.stock_qty, 0), dni.qty * COALESCE(dni.conversion_factor, 1.0)))), 0)
+		FROM `tabDelivery Note Item` dni
+		INNER JOIN `tabDelivery Note` dn ON dni.parent = dn.name
+		WHERE dn.docstatus = 1 AND dn.is_return = 1 AND dni.dn_detail = %s
+		""",
+		dni_name,
+	)
+	return flt(already_returned_res[0][0]) if already_returned_res else 0.0
+
+
 def validate_sales_invoice_delivery_note(doc, method=None, quiet=False):
 	"""
 	Validates Sales Invoice when items are linked to a Delivery Note:
 	1. Ensures update_stock is 0 if items come from a Delivery Note.
-	2. Automatically cleans up zero/negative quantity rows.
+	2. Automatically cleans up zero/negative quantity rows (or zero rows on returns).
 	3. Automatically splits any excess quantity above the Delivery Note quantity into
 	   an extra item row (unlinked to DN) so ERPNext does not raise an over-billing error,
 	   and the excess can be delivered via an automatic Delivery Note on submit.
 	"""
-	if doc.is_return or not doc.get("items"):
+	if not doc.get("items"):
 		return
 
-	# Clear stale settlement metadata on draft/amended invoices
+	# Clear stale settlement metadata on draft/amended invoices (including returns)
 	if doc.docstatus == 0 and doc.get("amended_from"):
 		doc.custom_dn_settlement_status = None
 		doc.custom_auto_return_notes = None
@@ -31,6 +44,37 @@ def validate_sales_invoice_delivery_note(doc, method=None, quiet=False):
 
 	has_dn_linked = any(item.delivery_note for item in doc.items)
 	if not has_dn_linked:
+		return
+
+	# On Sales Return linked to Delivery Note(s), ensure update_stock matches DN-settled workflow (0)
+	# and optionally strip zero-qty unreturned rows if at least one row has negative qty.
+	if doc.is_return:
+		if cint(doc.update_stock) == 1:
+			ref_update_stock = 0
+			if doc.return_against:
+				ref_update_stock = cint(frappe.db.get_value("Sales Invoice", doc.return_against, "update_stock") or 0)
+			if not ref_update_stock:
+				doc.update_stock = 0
+				if not quiet:
+					frappe.msgprint(
+						_(
+							"Note: 'Update Stock' was unchecked because this Sales Return is linked to Delivery Note(s). "
+							"Returned items will be restored to stock via automatic Return Delivery Note(s) upon submission."
+						),
+						indicator="orange",
+						alert=True,
+					)
+
+		has_negative = any(flt(r.qty) < 0 for r in doc.items)
+		if has_negative:
+			cleaned_ret = [
+				r for r in doc.items
+				if flt(r.qty) != 0 or flt(r.get("custom_free_qty") or 0) != 0
+			]
+			if len(cleaned_ret) != len(doc.items):
+				for idx, it in enumerate(cleaned_ret):
+					it.idx = idx + 1
+				doc.items = cleaned_ret
 		return
 
 	# If update_stock is ticked, uncheck it because stock was already deducted by DN
@@ -153,6 +197,139 @@ def validate_sales_invoice_delivery_note(doc, method=None, quiet=False):
 	doc.items = cleaned_items
 
 
+def _settle_sales_return_delivery_notes(doc):
+	"""
+	For a Sales Return (is_return=1) against a DN-settled Sales Invoice (update_stock=0):
+	Creates and submits Return Delivery Note(s) for the returned stock quantities so
+	inventory is accurately restored and Delivery Note returned/billing status stays consistent.
+	"""
+	if cint(doc.update_stock) == 1 or not doc.get("items"):
+		return
+
+	linked_dns = list(
+		dict.fromkeys(
+			item.delivery_note
+			for item in doc.items
+			if item.delivery_note and item.dn_detail and flt(item.qty) < 0
+		)
+	)
+	if not linked_dns:
+		return
+
+	auto_return_notes = []
+	remaining_returnable_by_dni = {}
+
+	for dn_name in linked_dns:
+		if not frappe.db.exists("Delivery Note", dn_name):
+			continue
+		dn = frappe.get_doc("Delivery Note", dn_name)
+		if dn.docstatus != 1:
+			continue
+
+		dn_items_by_name = {dni.name: dni for dni in dn.items}
+		return_map = {}
+
+		for item in doc.items:
+			if item.delivery_note != dn_name or not item.dn_detail or flt(item.qty) >= 0:
+				continue
+			if not frappe.get_cached_value("Item", item.item_code, "is_stock_item"):
+				continue
+			dni = dn_items_by_name.get(item.dn_detail)
+			if not dni or flt(dni.qty) <= 0:
+				continue
+
+			dni_cf = flt(dni.conversion_factor or 1.0)
+			delivered_stock_qty = flt(dni.stock_qty) if dni.stock_qty else (flt(dni.qty) * dni_cf)
+			if dni.name not in remaining_returnable_by_dni:
+				already_ret = _get_already_returned_stock(dni.name)
+				remaining_returnable_by_dni[dni.name] = max(0.0, delivered_stock_qty - already_ret)
+
+			avail_stock = remaining_returnable_by_dni[dni.name]
+			row_cf = flt(item.conversion_factor or 1.0)
+			req_stock = abs(flt(item.qty)) * row_cf
+			to_ret_stock = min(req_stock, avail_stock)
+			if to_ret_stock <= 0.0001:
+				continue
+
+			remaining_returnable_by_dni[dni.name] -= to_ret_stock
+			ret_qty_dn_uom = to_ret_stock / dni_cf if dni_cf else to_ret_stock
+
+			info = return_map.setdefault(
+				dni.name,
+				{"qty": 0.0, "free_qty": 0.0, "serial_nos": [], "batch_no": None},
+			)
+			info["qty"] += ret_qty_dn_uom
+
+			raw_free = abs(flt(item.get("custom_free_qty") or 0.0))
+			if raw_free > 0:
+				free_ratio = (to_ret_stock / req_stock) if req_stock > 0 else 1.0
+				free_stock = raw_free * row_cf * free_ratio
+				info["free_qty"] += (free_stock / dni_cf if dni_cf else free_stock)
+
+			raw_sn = (item.get("serial_no") or "").strip()
+			if raw_sn:
+				for line in raw_sn.replace(",", "\n").splitlines():
+					s = line.strip()
+					if s and s not in info["serial_nos"]:
+						info["serial_nos"].append(s)
+
+			if item.get("batch_no") and not info["batch_no"]:
+				info["batch_no"] = item.batch_no
+
+		if not return_map:
+			continue
+
+		ret_dn = make_return_doc("Delivery Note", dn_name)
+		ret_dn.__init__(ret_dn.as_dict())
+
+		valid_ret_items = []
+		for row in ret_dn.items:
+			if row.dn_detail in return_map:
+				info = return_map[row.dn_detail]
+				ret_qty = flt(info["qty"])
+				row.qty = -ret_qty
+				row.stock_qty = -ret_qty * flt(row.conversion_factor or 1.0)
+				row.amount = -ret_qty * flt(row.rate or 0.0)
+				row.base_amount = -ret_qty * flt(row.base_rate or row.rate or 0.0)
+				if hasattr(row, "custom_free_qty"):
+					row.custom_free_qty = -abs(flt(info["free_qty"])) if info["free_qty"] > 0 else 0.0
+				if info["serial_nos"]:
+					row.serial_no = "\n".join(info["serial_nos"])
+					if hasattr(row, "use_serial_batch_fields"):
+						row.use_serial_batch_fields = 1
+				if info["batch_no"]:
+					row.batch_no = info["batch_no"]
+					if hasattr(row, "use_serial_batch_fields"):
+						row.use_serial_batch_fields = 1
+				if (row.batch_no or row.serial_no) and hasattr(row, "use_serial_batch_fields"):
+					row.use_serial_batch_fields = 1
+				valid_ret_items.append(row)
+
+		if not valid_ret_items:
+			continue
+
+		ret_dn.items = valid_ret_items
+		ret_dn.set_posting_time = 1
+		ret_dn.posting_date = doc.posting_date
+		ret_dn.posting_time = doc.posting_time
+		ret_dn.remarks = (
+			f"Auto-settlement: Return of items from {dn_name} against Sales Return {doc.name}"
+		)
+		ret_dn.flags.ignore_permissions = True
+		ret_dn.insert()
+		ret_dn.submit()
+
+		auto_return_notes.append(ret_dn.name)
+		doc.add_comment(
+			"Comment",
+			f"Auto-created and submitted Return Delivery Note <a href='/app/delivery-note/{ret_dn.name}'><b>{ret_dn.name}</b></a> for {len(valid_ret_items)} returned item(s). Stock has been restored to inventory.",
+		)
+
+	if auto_return_notes:
+		doc.custom_auto_return_notes = json.dumps(auto_return_notes)
+		doc.custom_dn_settlement_status = "Settled"
+
+
 def settle_delivery_note_before_submit(doc, method=None):
 	"""
 	Runs in before_submit of Sales Invoice:
@@ -164,8 +341,13 @@ def settle_delivery_note_before_submit(doc, method=None):
 	   Creates and submits a new Delivery Note for the extra items so stock is deducted.
 	   Links the Sales Invoice extra item rows to the new Delivery Note.
 	3. Records the created document names in custom fields for audit and cancellation.
+	4. For Sales Return (is_return=1) linked to DN(s): creates & submits Return DN(s) for returned items.
 	"""
-	if doc.is_return or not doc.get("items"):
+	if not doc.get("items"):
+		return
+
+	if doc.is_return:
+		_settle_sales_return_delivery_notes(doc)
 		return
 
 	# Collect all unique linked delivery notes
@@ -194,16 +376,7 @@ def settle_delivery_note_before_submit(doc, method=None):
 			delivered_stock_qty = flt(dni.stock_qty) if dni.stock_qty else (delivered_qty * dni_cf)
 
 			# Calculate already returned stock qty against this DN item
-			already_returned_res = frappe.db.sql(
-				"""
-				SELECT COALESCE(SUM(ABS(COALESCE(NULLIF(dni.stock_qty, 0), dni.qty * COALESCE(dni.conversion_factor, 1.0)))), 0)
-				FROM `tabDelivery Note Item` dni
-				INNER JOIN `tabDelivery Note` dn ON dni.parent = dn.name
-				WHERE dn.docstatus = 1 AND dn.is_return = 1 AND dni.dn_detail = %s
-				""",
-				dni.name,
-			)
-			already_returned_stock = flt(already_returned_res[0][0]) if already_returned_res else 0.0
+			already_returned_stock = _get_already_returned_stock(dni.name)
 
 			# Calculate already billed stock qty in other submitted non-return invoices
 			already_billed_res = frappe.db.sql(
@@ -339,9 +512,9 @@ def settle_delivery_note_on_submit(doc, method=None):
 	"""
 	Runs in on_submit of Sales Invoice:
 	Recalculates billing status and percentages for all linked Delivery Notes
-	so they cleanly reach 100% (Completed).
+	so they cleanly reach 100% (Completed) or Return Issued.
 	"""
-	if doc.is_return or not doc.get("items"):
+	if not doc.get("items"):
 		return
 
 	linked_dns = list(dict.fromkeys(item.delivery_note for item in doc.items if item.delivery_note))
@@ -360,9 +533,6 @@ def settle_delivery_note_on_cancel(doc, method=None):
 	Cancels all auto-created Return Delivery Notes and Extra Delivery Notes
 	so stock movements are completely and accurately reversed.
 	"""
-	if doc.is_return:
-		return
-
 	# 1. Cancel Auto Return Delivery Notes
 	return_notes = []
 	if getattr(doc, "custom_auto_return_notes", None):
@@ -416,6 +586,16 @@ def settle_delivery_note_on_cancel(doc, method=None):
 					update_modified=False,
 				)
 
+	if doc.is_return and doc.get("items"):
+		linked_dns = list(dict.fromkeys(item.delivery_note for item in doc.items if item.delivery_note))
+		for dn_name in linked_dns:
+			if frappe.db.exists("Delivery Note", dn_name):
+				try:
+					dn = frappe.get_doc("Delivery Note", dn_name)
+					dn.update_billing_status()
+				except Exception:
+					pass
+
 
 @frappe.whitelist()
 def get_dn_settlement_preview(doc):
@@ -438,6 +618,64 @@ def get_dn_settlement_preview(doc):
 			"message": _("No items are linked to a Delivery Note.")
 		}
 
+	if doc.is_return:
+		items_summary = []
+		total_delivered = 0.0
+		total_billed = 0.0
+		total_returning = 0.0
+		remaining_by_dni = {}
+
+		for item in doc.get("items", []):
+			if not item.delivery_note or not item.dn_detail or flt(item.qty) >= 0:
+				continue
+			if not frappe.get_cached_value("Item", item.item_code, "is_stock_item"):
+				continue
+			dni = frappe.db.get_value(
+				"Delivery Note Item",
+				item.dn_detail,
+				["name", "parent", "item_code", "item_name", "qty", "stock_qty", "conversion_factor", "batch_no", "warehouse"],
+				as_dict=True,
+			)
+			if not dni:
+				continue
+			dni_cf = flt(dni.conversion_factor or 1.0)
+			delivered_qty = flt(dni.qty)
+			delivered_stock = flt(dni.stock_qty) if dni.stock_qty else (delivered_qty * dni_cf)
+			if dni.name not in remaining_by_dni:
+				remaining_by_dni[dni.name] = max(0.0, delivered_stock - _get_already_returned_stock(dni.name))
+			avail_stock = remaining_by_dni[dni.name]
+			req_stock = abs(flt(item.qty)) * flt(item.conversion_factor or 1.0)
+			to_ret_stock = min(req_stock, avail_stock)
+			remaining_by_dni[dni.name] -= to_ret_stock
+			ret_qty = to_ret_stock / dni_cf if dni_cf else to_ret_stock
+
+			total_delivered += delivered_qty
+			total_billed += abs(flt(item.qty))
+			total_returning += ret_qty
+			items_summary.append({
+				"dn_name": item.delivery_note,
+				"item_code": item.item_code,
+				"item_name": item.item_name,
+				"batch_no": item.batch_no or dni.batch_no or "",
+				"warehouse": item.warehouse or dni.warehouse,
+				"delivered_qty": delivered_qty,
+				"billed_qty": abs(flt(item.qty)),
+				"return_qty": ret_qty,
+				"status": "Sales Return" if ret_qty > 0 else "Already Returned",
+			})
+
+		return {
+			"has_linked_dn": True,
+			"is_return": True,
+			"delivery_notes": linked_dns,
+			"items_summary": items_summary,
+			"extra_items": [],
+			"total_delivered": total_delivered,
+			"total_billed": total_billed,
+			"total_returning": total_returning,
+			"total_extra": 0.0,
+		}
+
 	items_summary = []
 	total_delivered = 0.0
 	total_billed = 0.0
@@ -456,16 +694,7 @@ def get_dn_settlement_preview(doc):
 			dni_cf = flt(dni.conversion_factor or 1.0)
 			delivered_stock_qty = flt(dni.stock_qty) if dni.stock_qty else (delivered_qty * dni_cf)
 
-			already_returned_res = frappe.db.sql(
-				"""
-				SELECT COALESCE(SUM(ABS(COALESCE(NULLIF(dni.stock_qty, 0), dni.qty * COALESCE(dni.conversion_factor, 1.0)))), 0)
-				FROM `tabDelivery Note Item` dni
-				INNER JOIN `tabDelivery Note` dn ON dni.parent = dn.name
-				WHERE dn.docstatus = 1 AND dn.is_return = 1 AND dni.dn_detail = %s
-				""",
-				dni.name,
-			)
-			already_returned_stock = flt(already_returned_res[0][0]) if already_returned_res else 0.0
+			already_returned_stock = _get_already_returned_stock(dni.name)
 
 			already_billed_res = frappe.db.sql(
 				"""

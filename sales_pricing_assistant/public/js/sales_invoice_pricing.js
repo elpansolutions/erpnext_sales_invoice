@@ -72,11 +72,43 @@
     });
 })();
 
+function normalize_return_row_quantities(frm) {
+    if (!frm || !frm.doc || cint(frm.doc.is_return) !== 1 || frm.doc.docstatus !== 0) return;
+    let changed = false;
+    const items = frm.doc.items || [];
+    if (frm.is_new() && frm.doc.return_against && items.some(it => flt(it.qty) < 0)) {
+        const filtered = items.filter(it => flt(it.qty) !== 0 || flt(it.custom_free_qty || 0) !== 0);
+        if (filtered.length !== items.length) {
+            filtered.forEach((it, idx) => { it.idx = idx + 1; });
+            frm.doc.items = filtered;
+            changed = true;
+        }
+    }
+    (frm.doc.items || []).forEach(item => {
+        if (flt(item.custom_free_qty) > 0) {
+            item.custom_free_qty = -Math.abs(flt(item.custom_free_qty));
+            changed = true;
+        }
+        if (item.custom_billed_qty !== undefined && flt(item.custom_billed_qty) > 0) {
+            item.custom_billed_qty = flt(item.qty) < 0 ? -Math.abs(flt(item.qty)) : -Math.abs(flt(item.custom_billed_qty));
+            changed = true;
+        }
+    });
+    if (changed && frm.refresh_field) {
+        frm.refresh_field('items');
+    }
+}
+
 function recalculate_doc_total_qty(frm) {
     if (!frm || !frm.doc) return;
+    const is_ret = cint(frm.doc.is_return) === 1;
     let total = 0.0;
     (frm.doc.items || []).forEach(item => {
-        total += (flt(item.qty) + flt(item.custom_free_qty || 0));
+        let free_q = flt(item.custom_free_qty || 0);
+        if (is_ret && free_q > 0) {
+            free_q = -Math.abs(free_q);
+        }
+        total += (flt(item.qty) + free_q);
     });
     let prec = (frm.fields_dict && frm.fields_dict.total_qty && frm.fields_dict.total_qty.df) ? frm.fields_dict.total_qty.df.precision : 2;
     total = flt(total, prec || 2);
@@ -92,6 +124,7 @@ function recalculate_doc_total_qty(frm) {
 const sales_parent_handlers = {
     refresh: function (frm) {
         $(document.body).addClass("custom-wide-items-form full-width");
+        normalize_return_row_quantities(frm);
         recalculate_doc_total_qty(frm);
 
         (frm.doc.items || []).forEach(r => {
@@ -246,6 +279,11 @@ const sales_parent_handlers = {
         if (frm.fields_dict.transporter_name) {
             frm.set_df_property('transporter_name', 'read_only', 0);
         }
+        normalize_return_row_quantities(frm);
+        recalculate_doc_total_qty(frm);
+    },
+    is_return: function (frm) {
+        normalize_return_row_quantities(frm);
         recalculate_doc_total_qty(frm);
     },
     ewaybill: function (frm) {
@@ -403,7 +441,10 @@ function show_dn_settlement_dialog(frm) {
 
                     <div class="alert alert-info" style="margin-top: 15px; margin-bottom: 0; font-size: 12px;">
                         <i class="fa fa-info-circle"></i>
-                        <b>Automatic on Submit:</b> A Return Delivery Note will be automatically created and submitted for the <b>${data.total_returning}</b> returned item(s) to restore inventory, and an Extra Delivery Note will be created for <b>${data.total_extra}</b> extra item(s).
+                        <b>Automatic on Submit:</b> ${data.is_return
+                            ? `A Return Delivery Note will be automatically created and submitted for the <b>${data.total_returning}</b> returned item(s) to restore inventory.`
+                            : `A Return Delivery Note will be automatically created and submitted for the <b>${data.total_returning}</b> returned item(s) to restore inventory, and an Extra Delivery Note will be created for <b>${data.total_extra}</b> extra item(s).`
+                        }
                     </div>
                 </div>
             `;
@@ -677,16 +718,20 @@ const sales_item_handlers = {
     },
 
     custom_free_qty: function (frm, cdt, cdn) {
+        let row = locals[cdt]?.[cdn];
+        if (row && cint(frm.doc.is_return) === 1 && flt(row.custom_free_qty) > 0) {
+            frappe.model.set_value(cdt, cdn, 'custom_free_qty', -Math.abs(flt(row.custom_free_qty)));
+        }
         recalculate_doc_total_qty(frm);
     },
 
     qty: function (frm, cdt, cdn) {
         let row = locals[cdt][cdn];
-        if (!row || !row.item_code || row.is_free_item || frm.doc.is_return) return;
-
         setTimeout(() => {
             recalculate_doc_total_qty(frm);
         }, 50);
+
+        if (!row || !row.item_code || row.is_free_item || frm.doc.is_return) return;
 
         if (row.__custom_rate_applied && flt(row.discount_percentage) === 0 && flt(row.discount_amount) === 0) {
             let custom_rate = flt(row.__custom_rate_applied);
@@ -838,7 +883,7 @@ const sales_item_handlers = {
                 grid_row.fields_dict.serial_no.get_query = function () {
                     let cur_row = locals[cdt]?.[cdn];
                     let filters = [
-                        ['Serial No', 'status', 'in', ['Active', '']],
+                        ['Serial No', 'status', 'in', cint(frm.doc.is_return) === 1 ? ['Delivered', 'Active', ''] : ['Active', '']],
                     ];
                     if (cur_row && cur_row.item_code) {
                         filters.push(['Serial No', 'item_code', '=', cur_row.item_code]);
@@ -858,25 +903,34 @@ const sales_item_handlers = {
 
         if (frm.fields_dict.items && frm.fields_dict.items.grid && frm.fields_dict.items.grid.open_grid_row) {
             let grid_row = frm.fields_dict.items.grid.open_grid_row;
-            if (grid_row && !grid_row.__spa_btn_added) {
-                grid_row.__spa_btn_added = true;
-                let btn = $(`<button class="btn btn-xs btn-default" style="margin-top: 6px; margin-bottom: 6px;">
-                    <i class="fa fa-tag text-primary"></i> ${__('Sales Pricing Assistant')}
-                </button>`);
-                btn.on('click', function (e) {
-                    e.preventDefault();
-                    let cur_row = locals[cdt]?.[cdn];
-                    if (!cur_row || !cur_row.batch_no) {
-                        frappe.msgprint(__('Please select a Batch Number first.'));
-                        return;
+            if (grid_row) {
+                let existing_btn = grid_row.wrapper.find('.spa-open-pricing-btn');
+                if (cint(frm.doc.is_return) === 1) {
+                    existing_btn.hide();
+                } else {
+                    if (!grid_row.__spa_btn_added) {
+                        grid_row.__spa_btn_added = true;
+                        let btn = $(`<button class="btn btn-xs btn-default spa-open-pricing-btn" style="margin-top: 6px; margin-bottom: 6px;">
+                            <i class="fa fa-tag text-primary"></i> ${__('Sales Pricing Assistant')}
+                        </button>`);
+                        btn.on('click', function (e) {
+                            e.preventDefault();
+                            let cur_row = locals[cdt]?.[cdn];
+                            if (!cur_row || !cur_row.batch_no) {
+                                frappe.msgprint(__('Please select a Batch Number first.'));
+                                return;
+                            }
+                            if (flt(cur_row.qty) <= 0) {
+                                frappe.msgprint(__('Please enter a Quantity greater than 0 first.'));
+                                return;
+                            }
+                            trigger_pricing_assistant(frm, cdt, cdn);
+                        });
+                        grid_row.wrapper.find('.grid-row-header').append(btn);
+                    } else {
+                        existing_btn.show();
                     }
-                    if (flt(cur_row.qty) <= 0) {
-                        frappe.msgprint(__('Please enter a Quantity greater than 0 first.'));
-                        return;
-                    }
-                    trigger_pricing_assistant(frm, cdt, cdn);
-                });
-                grid_row.wrapper.find('.grid-row-header').append(btn);
+                }
             }
         }
     }

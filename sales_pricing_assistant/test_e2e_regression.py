@@ -819,6 +819,271 @@ def run_all():
 		assert pi_combo.docstatus == 1
 		results.append("PASS 22: Multi-Serial Return Lifecycle + Combined Purchase Stack (Free+Discount+GST+Verifier)")
 
+		# =====================================================================
+		# 23. DN-Settled Sales Invoice -> Partial & Full Sales Return -> Cancel -> Amend
+		# =====================================================================
+		plain_b23 = _qty(ITEM_PLAIN)
+		dn23 = frappe.new_doc("Delivery Note")
+		dn23.customer = CUSTOMER
+		dn23.company = COMPANY
+		dn23.set_warehouse = WAREHOUSE
+		dn23.append("items", {"item_code": ITEM_PLAIN, "qty": 5, "rate": 100, "warehouse": WAREHOUSE})
+		dn23.insert(ignore_permissions=True)
+		dn23.submit()
+		assert _qty(ITEM_PLAIN) == plain_b23 - 5
+
+		si23 = make_sales_invoice(dn23.name)
+		si23.items[0].qty = 3  # keeps 3, auto-returns 2 via DRET
+		si23.insert(ignore_permissions=True)
+		si23.submit()
+		assert _qty(ITEM_PLAIN) == plain_b23 - 3
+		dn23.reload()
+		assert dn23.per_billed == 100 and dn23.status == "Completed"
+
+		# Partial Sales Return (1 out of 3 kept)
+		sret23a = make_sales_return(si23.name)
+		sret23a.items[0].qty = -1
+		preview23 = get_dn_settlement_preview(sret23a)
+		assert preview23["is_return"] is True and flt(preview23["total_returning"]) == 1.0, f"Unexpected return preview: {preview23}"
+		sret23a.insert(ignore_permissions=True)
+		sret23a.submit()
+		sret23a.reload()
+		assert sret23a.custom_dn_settlement_status == "Settled"
+		assert _qty(ITEM_PLAIN) == plain_b23 - 2, f"Expected {plain_b23 - 2}, got {_qty(ITEM_PLAIN)}"
+		dn23.reload()
+		assert dn23.per_billed == 100 and dn23.status == "Completed", f"Expected Completed/100%, got {dn23.status}/{dn23.per_billed}"
+
+		# Cancel partial return -> reverses auto Return DN
+		sret23a.cancel()
+		assert _qty(ITEM_PLAIN) == plain_b23 - 3
+		dn23.reload()
+		assert dn23.per_billed == 100 and dn23.status == "Completed"
+
+		# Amend partial return to full return (3 out of 3 kept)
+		sret23_am = frappe.copy_doc(sret23a)
+		sret23_am.amended_from = sret23a.name
+		sret23_am.docstatus = 0
+		sret23_am.items[0].qty = -3
+		sret23_am.items[0].stock_qty = -3
+		sret23_am.insert(ignore_permissions=True)
+		sret23_am.submit()
+		assert _qty(ITEM_PLAIN) == plain_b23, f"Expected full stock restored {plain_b23}, got {_qty(ITEM_PLAIN)}"
+		dn23.reload()
+		assert dn23.status == "Return Issued" and flt(dn23.per_returned) == 100.0, f"Expected Return Issued / 100% returned, got {dn23.status} / {dn23.per_returned}"
+		results.append("PASS 23: DN-Settled SI -> Sales Return (Partial, Preview, Cancel, Amend Full)")
+
+		# =====================================================================
+		# 24. Sales Return with custom_free_qty & custom_billed_qty Sign Normalization
+		# =====================================================================
+		si24 = frappe.new_doc("Sales Invoice")
+		si24.customer = CUSTOMER
+		si24.company = COMPANY
+		si24.update_stock = 1
+		si24.set_warehouse = WAREHOUSE
+		si24.append("items", {
+			"item_code": ITEM_PLAIN,
+			"qty": 4,
+			"custom_free_qty": 1,
+			"custom_billed_qty": 4,
+			"rate": 100,
+			"warehouse": WAREHOUSE,
+		})
+		si24.insert(ignore_permissions=True)
+		si24.submit()
+		assert flt(si24.total_qty) == 5.0
+
+		sret24 = make_sales_return(si24.name)
+		# make_sales_return copies positive custom_free_qty (+1) & custom_billed_qty (+4)
+		sret24.items[0].qty = -1
+		sret24.insert(ignore_permissions=True)
+		assert flt(sret24.items[0].custom_free_qty) == -1.0, f"Expected -1.0 free qty, got {sret24.items[0].custom_free_qty}"
+		assert flt(sret24.items[0].custom_billed_qty) == -1.0, f"Expected -1.0 billed qty, got {sret24.items[0].custom_billed_qty}"
+		assert flt(sret24.total_qty) == -2.0, f"Expected -2.0 total_qty (-1 + -1), got {sret24.total_qty}"
+		sret24.submit()
+		results.append("PASS 24: Sales Return custom_free_qty / custom_billed_qty Sign & total_qty")
+
+		# =====================================================================
+		# 25. DN-Settled Serialized Sales Invoice -> Partial Serial Sales Return
+		# =====================================================================
+		se_ms2 = frappe.new_doc("Stock Entry")
+		se_ms2.stock_entry_type = "Material Receipt"
+		se_ms2.company = COMPANY
+		se_ms2.append("items", {"item_code": s2_item, "t_warehouse": WAREHOUSE, "qty": 2, "basic_rate": 200})
+		se_ms2.insert(ignore_permissions=True)
+		se_ms2.submit()
+		sns2 = frappe.get_all("Serial No", filters={"item_code": s2_item, "status": "Active"}, pluck="name")
+		assert len(sns2) >= 2
+		sn_pair = sns2[:2]
+
+		dn25 = frappe.new_doc("Delivery Note")
+		dn25.customer = CUSTOMER
+		dn25.company = COMPANY
+		dn25.set_warehouse = WAREHOUSE
+		dn25.append("items", {
+			"item_code": s2_item,
+			"qty": 2,
+			"rate": 300,
+			"warehouse": WAREHOUSE,
+			"serial_no": "\n".join(sn_pair),
+			"use_serial_batch_fields": 1,
+		})
+		dn25.insert(ignore_permissions=True)
+		dn25.submit()
+
+		si25 = make_sales_invoice(dn25.name)
+		si25.insert(ignore_permissions=True)
+		si25.submit()
+		assert all(frappe.db.get_value("Serial No", s, "status") == "Delivered" for s in sn_pair)
+
+		sret25 = make_sales_return(si25.name)
+		sret25.items[0].qty = -1
+		sret25.items[0].serial_no = sn_pair[0]
+		sret25.items[0].use_serial_batch_fields = 1
+		sret25.insert(ignore_permissions=True)
+		sret25.submit()
+		assert frappe.db.get_value("Serial No", sn_pair[0], "status") == "Active"
+		assert frappe.db.get_value("Serial No", sn_pair[1], "status") == "Delivered"
+		sret25.cancel()
+		assert frappe.db.get_value("Serial No", sn_pair[0], "status") == "Delivered"
+		results.append("PASS 25: DN-Settled Serialized SI -> Partial Serial Return & Cancel")
+
+		# =====================================================================
+		# 26. Batch Preservation on Sales Return from Bundled SI (use_serial_batch_fields=0)
+		# =====================================================================
+		si26 = frappe.new_doc("Sales Invoice")
+		si26.customer = CUSTOMER
+		si26.company = COMPANY
+		si26.update_stock = 1
+		si26.set_warehouse = WAREHOUSE
+		si26.append("items", {
+			"item_code": ITEM_BATCH,
+			"qty": 2,
+			"rate": 150,
+			"warehouse": WAREHOUSE,
+			"batch_no": b1_name,
+			"use_serial_batch_fields": 0,
+		})
+		si26.insert(ignore_permissions=True)
+		si26.submit()
+		# Simulate legacy/bundled row without custom_batch_id_all where make_sales_return clears batch_no
+		frappe.db.set_value("Sales Invoice Item", si26.items[0].name, {"use_serial_batch_fields": 0, "batch_no": None, "custom_batch_id_all": None})
+		sret26 = make_sales_return(si26.name)
+		assert sret26.items[0].batch_no is None
+		sret26.insert(ignore_permissions=True)
+		assert sret26.items[0].batch_no == b1_name, f"Expected restored batch {b1_name}, got {sret26.items[0].batch_no}"
+		sret26.submit()
+		assert sret26.docstatus == 1
+		results.append("PASS 26: Sales Return Restores & Preserves Original Invoice Batch from Bundle")
+
+		# =====================================================================
+		# 27. Partial Cancellation of Bill (Return 1-2 of N Items + Sequential Free Qty)
+		# =====================================================================
+		from rrs_customizations.overrides.sales_invoice import make_sales_return as rrs_make_sales_return
+		plain_b27 = _qty(ITEM_PLAIN)
+		extra_b27 = _qty(ITEM_EXTRA)
+		si27 = frappe.new_doc("Sales Invoice")
+		si27.customer = CUSTOMER
+		si27.company = COMPANY
+		si27.update_stock = 1
+		si27.set_warehouse = WAREHOUSE
+		si27.append("items", {"item_code": ITEM_PLAIN, "qty": 4, "custom_free_qty": 2, "custom_billed_qty": 4, "rate": 100, "warehouse": WAREHOUSE})
+		si27.append("items", {"item_code": ITEM_EXTRA, "qty": 3, "rate": 120, "warehouse": WAREHOUSE})
+		si27.insert(ignore_permissions=True)
+		si27.submit()
+
+		# 27a: Partial return by setting qty=0 on unreturned row (ITEM_EXTRA) + partial qty/free on ITEM_PLAIN
+		r27a = rrs_make_sales_return(si27.name)
+		r27a.items[0].qty = -2
+		r27a.items[0].custom_free_qty = -1
+		r27a.items[1].qty = 0
+		r27a.insert(ignore_permissions=True)
+		assert len(r27a.items) == 1, f"Expected zero-qty row stripped, got {len(r27a.items)}"
+		r27a.submit()
+		assert _qty(ITEM_PLAIN) == plain_b27 - 2
+		assert _qty(ITEM_EXTRA) == extra_b27 - 3
+
+		# 27b: Second partial return via rrs_make_sales_return checks remaining qty & remaining free_qty (-1)
+		r27b = rrs_make_sales_return(si27.name)
+		assert len(r27b.items) == 2
+		assert flt(r27b.items[0].qty) == -2.0
+		assert flt(r27b.items[0].custom_free_qty) == -1.0, f"Expected remaining free -1.0, got {r27b.items[0].custom_free_qty}"
+		# Return only ITEM_EXTRA now (set ITEM_PLAIN to 0)
+		r27b.items[0].qty = 0
+		r27b.items[0].custom_free_qty = 0
+		r27b.insert(ignore_permissions=True)
+		assert len(r27b.items) == 1 and r27b.items[0].item_code == ITEM_EXTRA
+		r27b.submit()
+		assert _qty(ITEM_EXTRA) == extra_b27
+
+		# 27c: Third return omits already-returned ITEM_EXTRA automatically
+		r27c = rrs_make_sales_return(si27.name)
+		assert len(r27c.items) == 1 and r27c.items[0].item_code == ITEM_PLAIN
+		assert flt(r27c.items[0].qty) == -2.0 and flt(r27c.items[0].custom_free_qty) == -1.0
+		r27c.insert(ignore_permissions=True)
+		r27c.submit()
+		assert _qty(ITEM_PLAIN) == plain_b27
+		results.append("PASS 27: Partial Bill Return (Zero-Qty Auto-Strip, Sequential Free Qty & Omission)")
+
+		# =====================================================================
+		# 28. Sales Return Cancellation Edge Cases (Multi-DN Partial Return, Manual DRET Cancel, Link Guard)
+		# =====================================================================
+		dn28a = frappe.new_doc("Delivery Note")
+		dn28a.customer = CUSTOMER
+		dn28a.company = COMPANY
+		dn28a.set_warehouse = WAREHOUSE
+		dn28a.append("items", {"item_code": ITEM_PLAIN, "qty": 3, "rate": 100, "warehouse": WAREHOUSE})
+		dn28a.insert(ignore_permissions=True)
+		dn28a.submit()
+
+		dn28b = frappe.new_doc("Delivery Note")
+		dn28b.customer = CUSTOMER
+		dn28b.company = COMPANY
+		dn28b.set_warehouse = WAREHOUSE
+		dn28b.append("items", {"item_code": ITEM_EXTRA, "qty": 2, "rate": 120, "warehouse": WAREHOUSE})
+		dn28b.insert(ignore_permissions=True)
+		dn28b.submit()
+
+		si28 = make_sales_invoice(dn28a.name)
+		si28_b = make_sales_invoice(dn28b.name)
+		item_b_dict = si28_b.items[0].as_dict()
+		item_b_dict.pop("idx", None)
+		item_b_dict.pop("name", None)
+		si28.append("items", item_b_dict)
+		si28.insert(ignore_permissions=True)
+		si28.submit()
+
+		# Partial return of ONLY item from dn28a (-2)
+		r28 = rrs_make_sales_return(si28.name)
+		r28.items = [it for it in r28.items if it.delivery_note == dn28a.name]
+		r28.items[0].qty = -2
+		r28.insert(ignore_permissions=True)
+		r28.submit()
+		dn28a.reload()
+		dn28b.reload()
+		assert dn28a.per_billed == 100 and dn28a.status == "Completed"
+		assert dn28b.per_billed == 100 and dn28b.status == "Completed"
+
+		# Original SI cannot be cancelled while submitted SRET exists
+		blocked = False
+		frappe.db.savepoint("before_si28_cancel")
+		try:
+			si28.cancel()
+		except frappe.LinkExistsError:
+			blocked = True
+			frappe.db.rollback(save_point="before_si28_cancel")
+		assert blocked, "Expected LinkExistsError cancelling SI with submitted SRET"
+		si28.reload()
+
+		# Cancel auto Return DN manually first, then cancel SRET -> should succeed cleanly
+		r28.reload()
+		dret28 = json.loads(r28.custom_auto_return_notes)[0]
+		frappe.get_doc("Delivery Note", dret28).cancel()
+		r28.cancel()
+		assert r28.docstatus == 2
+		dn28a.reload()
+		assert dn28a.per_billed == 100 and dn28a.status == "Completed"
+		results.append("PASS 28: Sales Return Cancellation Edge Cases (Multi-DN, Link Guard, Pre-Cancelled DRET)")
+
 	finally:
 		# Rollback everything so production DB stays 100% clean!
 		frappe.db.rollback()
