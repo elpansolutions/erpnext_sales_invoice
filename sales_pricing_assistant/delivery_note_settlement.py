@@ -457,6 +457,18 @@ def settle_delivery_note_before_submit(doc, method=None):
 		extra_dn.posting_date = doc.posting_date
 		extra_dn.posting_time = doc.posting_time
 		extra_dn.set_warehouse = doc.set_warehouse or extra_items[0].warehouse
+		if getattr(doc, "selling_price_list", None):
+			extra_dn.selling_price_list = doc.selling_price_list
+		if getattr(doc, "currency", None):
+			extra_dn.currency = doc.currency
+		if getattr(doc, "conversion_rate", None):
+			extra_dn.conversion_rate = doc.conversion_rate
+		if getattr(doc, "price_list_currency", None):
+			extra_dn.price_list_currency = doc.price_list_currency
+		if getattr(doc, "plc_conversion_rate", None):
+			extra_dn.plc_conversion_rate = doc.plc_conversion_rate
+		extra_dn.ignore_pricing_rule = 1
+		extra_dn.flags.ignore_pricing_rule = True
 		extra_dn.remarks = (
 			f"Auto-settlement: Extra items delivered with Sales Invoice {doc.name}"
 		)
@@ -468,7 +480,27 @@ def settle_delivery_note_before_submit(doc, method=None):
 			dni.item_name = item.item_name
 			dni.description = item.description
 			dni.qty = item.qty
-			dni.rate = item.rate
+			item_rate = flt(item.rate)
+			item_plr = flt(item.get("price_list_rate"))
+			item_disc_pct = flt(item.get("discount_percentage"))
+			item_disc_amt = flt(item.get("discount_amount"))
+			dni.price_list_rate = item_plr if item_plr else (item_rate if item_rate > 0 and not item_disc_pct and not item_disc_amt else 0.0)
+			if item.get("margin_type"):
+				dni.margin_type = item.margin_type
+				dni.margin_rate_or_amount = flt(item.get("margin_rate_or_amount"))
+			dni.discount_percentage = item_disc_pct
+			dni.discount_amount = item_disc_amt
+			dni.rate = item_rate
+			dni.amount = flt(item.amount)
+			dni.is_free_item = cint(item.get("is_free_item"))
+			if item_rate == 0:
+				if dni.price_list_rate > 0 and not dni.discount_percentage and not dni.discount_amount:
+					dni.discount_percentage = 100.0
+					dni.discount_amount = dni.price_list_rate
+				elif not dni.price_list_rate and not dni.discount_percentage and not dni.discount_amount:
+					# Prevent AccountsController.set_missing_item_details from overwriting
+					# an explicit zero rate from the Price List on batched items.
+					dni.is_free_item = 1
 			dni.warehouse = item.warehouse or extra_dn.set_warehouse
 			dni.batch_no = item.batch_no
 			dni.serial_no = item.serial_no
@@ -508,11 +540,75 @@ def settle_delivery_note_before_submit(doc, method=None):
 		doc.custom_dn_settlement_status = "Settled"
 
 
+def _should_auto_close_dn(dn):
+	"""
+	Return True if every item row on a submitted non-return Delivery Note has
+	100% of its delivered quantity accounted for via submitted non-return Sales
+	Invoices and/or submitted Return Delivery Notes, yet per_billed < 100
+	because one or more rows were billed at 100% discount / zero rate.
+	"""
+	if not dn or dn.docstatus != 1 or cint(dn.is_return) == 1:
+		return False
+	if dn.status in ("Completed", "Closed", "Cancelled", "Stopped", "Return Issued"):
+		return False
+	if flt(dn.per_billed) >= 100:
+		return False
+	if not dn.items:
+		return False
+
+	has_zero_rate_invoiced = False
+	has_any_invoiced = False
+
+	for dni in dn.items:
+		delivered_stock = (
+			flt(dni.stock_qty)
+			if dni.stock_qty
+			else (flt(dni.qty) * flt(dni.conversion_factor or 1.0))
+		)
+		if delivered_stock <= 0.0001:
+			continue
+
+		already_returned = _get_already_returned_stock(dni.name)
+		invoiced_rows = frappe.db.sql(
+			"""
+			SELECT
+				COALESCE(NULLIF(sii.stock_qty, 0), sii.qty * COALESCE(sii.conversion_factor, 1.0)) AS stock_qty,
+				sii.rate,
+				sii.amount,
+				sii.discount_percentage
+			FROM `tabSales Invoice Item` sii
+			INNER JOIN `tabSales Invoice` si ON sii.parent = si.name
+			WHERE si.docstatus = 1 AND si.is_return = 0 AND sii.dn_detail = %s
+			""",
+			dni.name,
+			as_dict=True,
+		)
+		invoiced_stock = sum(flt(r.stock_qty) for r in invoiced_rows)
+		remaining_stock = delivered_stock - already_returned - invoiced_stock
+
+		if remaining_stock > 0.0001:
+			return False
+
+		if invoiced_stock > 0.0001:
+			has_any_invoiced = True
+			if flt(dni.billed_amt) < flt(dni.amount) - 0.01:
+				if any(flt(r.rate) == 0 or flt(r.discount_percentage) >= 100 for r in invoiced_rows):
+					has_zero_rate_invoiced = True
+				else:
+					# Short-billed due to partial rate reduction, not 100% discount / zero rate.
+					return False
+
+	return has_any_invoiced and has_zero_rate_invoiced
+
+
 def settle_delivery_note_on_submit(doc, method=None):
 	"""
 	Runs in on_submit of Sales Invoice:
 	Recalculates billing status and percentages for all linked Delivery Notes
 	so they cleanly reach 100% (Completed) or Return Issued.
+	If a pre-existing Delivery Note has all quantities invoiced/returned but
+	per_billed < 100 strictly because of 100% discount / zero rate rows,
+	auto-close it so it no longer appears as To Bill.
 	"""
 	if not doc.get("items"):
 		return
@@ -523,6 +619,20 @@ def settle_delivery_note_on_submit(doc, method=None):
 			try:
 				dn = frappe.get_doc("Delivery Note", dn_name)
 				dn.update_billing_status()
+				if not doc.is_return and flt(dn.base_net_total) == 0 and flt(dn.per_billed) < 100:
+					doc.update_billing_status_for_zero_amount_refdoc("Delivery Note")
+					dn.reload()
+					dn.set_status(update=True)
+				if not doc.is_return and _should_auto_close_dn(dn):
+					dn.update_status("Closed")
+					doc.add_comment(
+						"Comment",
+						f"Auto-closed Delivery Note <b>{dn_name}</b>: all quantities billed/returned (100% discount / zero rate on Sales Invoice {doc.name}).",
+					)
+					dn.add_comment(
+						"Comment",
+						f"Auto-closed upon submission of Sales Invoice <a href='/app/sales-invoice/{doc.name}'><b>{doc.name}</b></a> (all quantities billed/returned with 100% discount / zero rate).",
+					)
 			except Exception:
 				pass
 
@@ -531,7 +641,8 @@ def settle_delivery_note_on_cancel(doc, method=None):
 	"""
 	Runs in on_cancel of Sales Invoice:
 	Cancels all auto-created Return Delivery Notes and Extra Delivery Notes
-	so stock movements are completely and accurately reversed.
+	so stock movements are completely and accurately reversed, and re-opens
+	any pre-existing Delivery Notes that were auto-closed by this invoice.
 	"""
 	# 1. Cancel Auto Return Delivery Notes
 	return_notes = []
@@ -585,6 +696,46 @@ def settle_delivery_note_on_cancel(doc, method=None):
 					{"delivery_note": None, "dn_detail": None},
 					update_modified=False,
 				)
+
+	# 3. Re-open any pre-existing Delivery Note that was auto-closed by this invoice
+	if not doc.is_return and doc.get("items"):
+		extra_set = set(extra_notes)
+		linked_dns = list(
+			dict.fromkeys(
+				item.delivery_note
+				for item in doc.items
+				if item.delivery_note and item.delivery_note not in extra_set
+			)
+		)
+		for dn_name in linked_dns:
+			if not frappe.db.exists("Delivery Note", dn_name):
+				continue
+			was_auto_closed = frappe.db.exists(
+				"Comment",
+				{
+					"reference_doctype": "Sales Invoice",
+					"reference_name": doc.name,
+					"content": ["like", f"%Auto-closed Delivery Note <b>{dn_name}</b>%"],
+				},
+			)
+			if not was_auto_closed:
+				continue
+			try:
+				dn = frappe.get_doc("Delivery Note", dn_name)
+				if dn.docstatus == 1 and dn.status == "Closed":
+					dn.update_status("Submitted")
+					dn.update_billing_status()
+					dn.set_status(update=True)
+					doc.add_comment(
+						"Comment",
+						f"Re-opened Delivery Note <b>{dn_name}</b> upon cancellation of Sales Invoice {doc.name}.",
+					)
+					dn.add_comment(
+						"Comment",
+						f"Re-opened upon cancellation of Sales Invoice <a href='/app/sales-invoice/{doc.name}'><b>{doc.name}</b></a>.",
+					)
+			except Exception:
+				pass
 
 	if doc.is_return and doc.get("items"):
 		linked_dns = list(dict.fromkeys(item.delivery_note for item in doc.items if item.delivery_note))

@@ -1084,6 +1084,235 @@ def run_all():
 		assert dn28a.per_billed == 100 and dn28a.status == "Completed"
 		results.append("PASS 28: Sales Return Cancellation Edge Cases (Multi-DN, Link Guard, Pre-Cancelled DRET)")
 
+		# =====================================================================
+		# 29. 100% Discount on Pre-Existing DN & Extra DN Items (Replica of RR/26-27/00332)
+		# =====================================================================
+		selling_pl = (
+			frappe.db.get_single_value("Selling Settings", "selling_price_list")
+			or frappe.db.get_value("Price List", {"selling": 1}, "name")
+			or "Standard Selling"
+		)
+		for ic, rate_val in [(ITEM_PLAIN, 7000), (ITEM_BATCH, 1500), (ITEM_EXTRA, 2500)]:
+			if not frappe.db.exists("Item Price", {"item_code": ic, "price_list": selling_pl}):
+				ip = frappe.new_doc("Item Price")
+				ip.item_code = ic
+				ip.price_list = selling_pl
+				ip.price_list_rate = rate_val
+				ip.selling = 1
+				ip.insert(ignore_permissions=True)
+
+		dn29 = frappe.new_doc("Delivery Note")
+		dn29.customer = CUSTOMER
+		dn29.company = COMPANY
+		dn29.set_warehouse = WAREHOUSE
+		dn29.selling_price_list = selling_pl
+		dn29.append("items", {"item_code": ITEM_PLAIN, "qty": 2, "rate": 7000, "price_list_rate": 7000, "warehouse": WAREHOUSE})
+		dn29.insert(ignore_permissions=True)
+		dn29.submit()
+		assert dn29.status == "To Bill" and flt(dn29.per_billed) == 0
+
+		si29 = make_sales_invoice(dn29.name)
+		si29.selling_price_list = selling_pl
+		si29.items[0].price_list_rate = 7000
+		si29.items[0].discount_percentage = 100
+		si29.items[0].rate = 0
+		si29.append("items", {
+			"item_code": ITEM_EXTRA,
+			"qty": 1,
+			"price_list_rate": 80000,
+			"rate": 80000,
+			"warehouse": WAREHOUSE,
+		})
+		si29.append("items", {
+			"item_code": ITEM_EXTRA,
+			"qty": 1,
+			"price_list_rate": 2500,
+			"discount_percentage": 100,
+			"rate": 0,
+			"warehouse": WAREHOUSE,
+		})
+		si29.append("items", {
+			"item_code": ITEM_BATCH,
+			"qty": 1,
+			"price_list_rate": 1500,
+			"discount_percentage": 100,
+			"rate": 0,
+			"warehouse": WAREHOUSE,
+			"batch_no": b1_name,
+			"use_serial_batch_fields": 1,
+		})
+		si29.append("items", {
+			"item_code": ITEM_BATCH,
+			"qty": 1,
+			"price_list_rate": 0,
+			"discount_percentage": 0,
+			"rate": 0,
+			"is_free_item": 1,
+			"warehouse": WAREHOUSE,
+			"batch_no": b1_name,
+			"use_serial_batch_fields": 1,
+		})
+		si29.insert(ignore_permissions=True)
+		si29.submit()
+
+		si29.reload()
+		extra_dns29 = json.loads(si29.custom_auto_delivery_notes)
+		assert len(extra_dns29) == 1
+		extra_dn29 = frappe.get_doc("Delivery Note", extra_dns29[0])
+		assert flt(extra_dn29.items[0].amount) == 80000, f"Expected 80000, got {extra_dn29.items[0].amount}"
+		assert flt(extra_dn29.items[1].amount) == 0 and flt(extra_dn29.items[1].discount_percentage) == 100, (
+			f"Expected 0 / 100% on ITEM_EXTRA, got amt={extra_dn29.items[1].amount}, disc={extra_dn29.items[1].discount_percentage}"
+		)
+		assert flt(extra_dn29.items[2].amount) == 0 and flt(extra_dn29.items[2].discount_percentage) == 100, (
+			f"Expected 0 / 100% on batched ITEM_BATCH, got amt={extra_dn29.items[2].amount}, disc={extra_dn29.items[2].discount_percentage}"
+		)
+		assert flt(extra_dn29.items[3].amount) == 0, (
+			f"Expected 0 on free zero-rate batched ITEM_BATCH, got extra_dn amt={extra_dn29.items[3].amount}, rate={extra_dn29.items[3].rate}"
+		)
+		assert flt(extra_dn29.total) == 80000, f"Expected extra_dn29 total 80000, got {extra_dn29.total}"
+		assert flt(extra_dn29.per_billed) == 100, f"Expected extra_dn29 per_billed 100, got {extra_dn29.per_billed}"
+		assert extra_dn29.status == "Completed", f"Expected extra_dn29 Completed, got {extra_dn29.status}"
+
+		dn29.reload()
+		assert flt(dn29.per_billed) == 0, f"Expected dn29 per_billed 0 (no fake billed_amt), got {dn29.per_billed}"
+		assert flt(dn29.items[0].billed_amt) == 0
+		assert dn29.status == "Closed", f"Expected dn29 auto-closed, got {dn29.status}"
+
+		# Cancel SI -> extra DN cancelled, pre-existing DN re-opened to To Bill
+		si29.cancel()
+		extra_dn29.reload()
+		assert extra_dn29.docstatus == 2
+		dn29.reload()
+		assert dn29.status == "To Bill", f"Expected dn29 re-opened to To Bill after cancel, got {dn29.status}"
+		assert flt(dn29.per_billed) == 0
+		results.append("PASS 29: 100% Discount Extra DN Completed & Pre-Existing DN Auto-Close / Re-open on Cancel")
+
+		# =====================================================================
+		# 30. Auto-Close Negative Guards & Mixed Return + 100% Discount
+		# =====================================================================
+		# 30a: Partial qty billed at 100% discount WITHOUT returning remaining -> wait,
+		# remember auto-settlement returns the unkept qty! So test via DN with 2 items,
+		# or check _should_auto_close_dn directly when remaining qty exists.
+		from sales_pricing_assistant.delivery_note_settlement import _should_auto_close_dn
+		dn30a = frappe.new_doc("Delivery Note")
+		dn30a.customer = CUSTOMER
+		dn30a.company = COMPANY
+		dn30a.set_warehouse = WAREHOUSE
+		dn30a.append("items", {"item_code": ITEM_PLAIN, "qty": 2, "rate": 7000, "price_list_rate": 7000, "warehouse": WAREHOUSE})
+		dn30a.insert(ignore_permissions=True)
+		dn30a.submit()
+		# Directly test partial rate reduction (qty 2 billed at 5000 instead of 7000) -> must NOT auto-close
+		si30b = make_sales_invoice(dn30a.name)
+		si30b.items[0].price_list_rate = 7000
+		si30b.items[0].discount_percentage = 0
+		si30b.items[0].discount_amount = 0
+		si30b.items[0].rate = 5000
+		si30b.insert(ignore_permissions=True)
+		si30b.submit()
+		dn30a.reload()
+		assert dn30a.status != "Closed", f"Expected partial rate reduction NOT to auto-close DN, got {dn30a.status}"
+
+		# 30b: Manual close guard - cancelling SI that did NOT auto-close DN must NOT reopen it
+		dn30a.update_status("Closed")
+		si30b.cancel()
+		dn30a.reload()
+		assert dn30a.status == "Closed", f"Expected manually closed DN to stay Closed, got {dn30a.status}"
+
+		# 30c: Mixed return (1 returned via auto-return DN) + (1 billed at 100% discount) -> all qty accounted for -> auto-closed!
+		dn30c = frappe.new_doc("Delivery Note")
+		dn30c.customer = CUSTOMER
+		dn30c.company = COMPANY
+		dn30c.set_warehouse = WAREHOUSE
+		dn30c.append("items", {"item_code": ITEM_PLAIN, "qty": 2, "rate": 7000, "price_list_rate": 7000, "warehouse": WAREHOUSE})
+		dn30c.insert(ignore_permissions=True)
+		dn30c.submit()
+		si30c = make_sales_invoice(dn30c.name)
+		si30c.items[0].qty = 1
+		si30c.items[0].price_list_rate = 7000
+		si30c.items[0].discount_percentage = 100
+		si30c.items[0].rate = 0
+		si30c.insert(ignore_permissions=True)
+		si30c.submit()
+		dn30c.reload()
+		assert flt(dn30c.items[0].returned_qty) == 1, f"Expected returned_qty=1, got {dn30c.items[0].returned_qty}"
+		assert dn30c.status == "Closed", f"Expected mixed return + 100% disc DN to auto-close, got {dn30c.status}"
+		# Ensure _should_auto_close_dn returns False if already Closed
+		assert not _should_auto_close_dn(dn30c)
+		# Cancel si30c -> return DN cancelled and dn30c reopened
+		si30c.cancel()
+		dn30c.reload()
+		assert dn30c.status == "To Bill", f"Expected dn30c reopened to To Bill, got {dn30c.status}"
+		results.append("PASS 30: Auto-Close Guards (Partial Rate, Manual Close Protection, Mixed Return + 100% Disc)")
+
+		# =====================================================================
+		# 31. All Extra Items 100% Discounted (Zero-Total Extra DN)
+		# =====================================================================
+		dn31 = frappe.new_doc("Delivery Note")
+		dn31.customer = CUSTOMER
+		dn31.company = COMPANY
+		dn31.set_warehouse = WAREHOUSE
+		dn31.append("items", {"item_code": ITEM_PLAIN, "qty": 1, "rate": 100, "price_list_rate": 100, "warehouse": WAREHOUSE})
+		dn31.insert(ignore_permissions=True)
+		dn31.submit()
+		si31 = make_sales_invoice(dn31.name)
+		si31.append("items", {
+			"item_code": ITEM_EXTRA,
+			"qty": 1,
+			"price_list_rate": 2500,
+			"discount_percentage": 100,
+			"rate": 0,
+			"warehouse": WAREHOUSE,
+		})
+		si31.insert(ignore_permissions=True)
+		si31.submit()
+		si31.reload()
+		extra_dn31 = frappe.get_doc("Delivery Note", json.loads(si31.custom_auto_delivery_notes)[0])
+		assert flt(extra_dn31.items[0].amount) == 0 and flt(extra_dn31.total) == 0
+		assert extra_dn31.status in ("Completed", "Closed"), f"Expected Completed/Closed on zero-total extra DN, got {extra_dn31.status} (per_billed={extra_dn31.per_billed})"
+		results.append(f"PASS 31: Zero-Total Extra DN (100% Discount) -> status={extra_dn31.status}, per_billed={extra_dn31.per_billed}")
+
+		# =====================================================================
+		# 32. Custom Manual Rate & Flat Discount Amount on Extra Items (No Price List Overwrite)
+		# =====================================================================
+		dn32 = frappe.new_doc("Delivery Note")
+		dn32.customer = CUSTOMER
+		dn32.company = COMPANY
+		dn32.set_warehouse = WAREHOUSE
+		dn32.append("items", {"item_code": ITEM_PLAIN, "qty": 1, "rate": 100, "price_list_rate": 100, "warehouse": WAREHOUSE})
+		dn32.insert(ignore_permissions=True)
+		dn32.submit()
+		si32 = make_sales_invoice(dn32.name)
+		si32.selling_price_list = selling_pl
+		si32.append("items", {
+			"item_code": ITEM_BATCH,
+			"qty": 1,
+			"price_list_rate": 0,
+			"rate": 999,
+			"warehouse": WAREHOUSE,
+			"batch_no": b1_name,
+			"use_serial_batch_fields": 1,
+		})
+		si32.append("items", {
+			"item_code": ITEM_EXTRA,
+			"qty": 1,
+			"price_list_rate": 2500,
+			"discount_amount": 500,
+			"rate": 2000,
+			"warehouse": WAREHOUSE,
+		})
+		si32.insert(ignore_permissions=True)
+		si32.submit()
+		si32.reload()
+		extra_dn32 = frappe.get_doc("Delivery Note", json.loads(si32.custom_auto_delivery_notes)[0])
+		assert flt(extra_dn32.items[0].rate) == 999, f"Expected manual rate 999 on batched extra item, got {extra_dn32.items[0].rate}"
+		assert flt(extra_dn32.items[1].rate) == 2000 and flt(extra_dn32.items[1].discount_amount) == 500, (
+			f"Expected 2000 / disc 500 on extra item, got rate={extra_dn32.items[1].rate}, disc={extra_dn32.items[1].discount_amount}"
+		)
+		assert flt(extra_dn32.per_billed) == 100 and extra_dn32.status == "Completed", (
+			f"Expected extra_dn32 100% Completed, got {extra_dn32.per_billed}% {extra_dn32.status}"
+		)
+		results.append("PASS 32: Custom Manual Rate (Batched) & Flat Discount Amount Preserved on Extra DN")
+
 	finally:
 		# Rollback everything so production DB stays 100% clean!
 		frappe.db.rollback()
