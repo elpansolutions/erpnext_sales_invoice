@@ -1019,7 +1019,48 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
         current_batch = batches.find(b => !b.is_expired && b.batch_qty > 0) || batches[0];
     }
 
-    let current_rate = flt(row.rate) || flt(data.standard_rate) || 0.0;
+    let row_disc_pct = flt(row.discount_percentage) || 0;
+    let row_disc_amt = flt(row.discount_amount) || 0;
+    let has_initial_discount = (row_disc_pct > 0 || row_disc_amt > 0);
+    let current_rate = flt(row.rate) || 0.0;
+    if (has_initial_discount) {
+        let rwm = flt(row.rate_with_margin) || 0.0;
+        let plr = flt(row.price_list_rate) || 0.0;
+        if (rwm > 0) {
+            current_rate = rwm;
+        } else if (plr > 0) {
+            current_rate = plr;
+        }
+    } else if (!current_rate) {
+        current_rate = flt(data.standard_rate) || 0.0;
+    }
+
+    function get_field_precision(fieldname, fallback) {
+        if (typeof precision === 'function') {
+            let p = precision(fieldname, row);
+            if (p !== undefined && p !== null && !isNaN(p)) return p;
+        }
+        return fallback;
+    }
+    let rate_prec = get_field_precision('rate', 2);
+    let disc_amt_prec = get_field_precision('discount_amount', 2);
+    let disc_pct_prec = get_field_precision('discount_percentage', 2);
+
+    let active_disc_mode = 'none';
+    let initial_disc_pct = 0;
+    let initial_disc_amt = 0;
+    if (row_disc_pct > 0) {
+        active_disc_mode = 'pct';
+        initial_disc_pct = flt(row_disc_pct, disc_pct_prec);
+        initial_disc_amt = current_rate > 0
+            ? flt((current_rate * initial_disc_pct) / 100, disc_amt_prec)
+            : 0;
+    } else if (row_disc_amt > 0) {
+        active_disc_mode = 'amt';
+        initial_disc_amt = flt(row_disc_amt, disc_amt_prec);
+        initial_disc_pct = 0;
+    }
+
     let min_price = current_batch ? flt(current_batch.minimum_selling_price) : (flt(data.minimum_selling_price) || 0.0);
     let purchase_rate = current_batch ? flt(current_batch.purchase_rate) : (flt(data.purchase_rate) || 0.0);
     let landed_price = (current_batch && flt(current_batch.landed_price) > 0)
@@ -1087,7 +1128,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
     // Default price calculation
     let default_price = current_rate;
     if (!default_price || default_price === 0) {
-        let base_for_default = (landed_price > 0) ? landed_price : purchase_rate;
+        let base_for_default = (purchase_rate > 0) ? purchase_rate : landed_price;
         if (base_for_default > 0) {
             default_price = Math.round(base_for_default * 1.1 * 100) / 100;
         } else if (mrp > 0) {
@@ -1182,10 +1223,10 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
             label: __('Margin Base Rate'),
             fieldtype: 'Select',
             options: [
-                { label: __('Avg Landed Price (Net after discount)'), value: 'Avg Landed Price' },
-                { label: __('Purchase Price (Nominal rate)'), value: 'Purchase Price' }
+                { label: __('Purchase Price (Nominal rate)'), value: 'Purchase Price' },
+                { label: __('Avg Landed Price (Net after discount)'), value: 'Avg Landed Price' }
             ],
-            default: 'Avg Landed Price'
+            default: 'Purchase Price'
         },
         {
             fieldname: 'margin_value',
@@ -1218,6 +1259,37 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
             fieldtype: 'Check',
             default: 0,
             description: __('Check this box to permit setting price lower than Minimum Selling Price')
+        },
+        {
+            fieldname: 'section_discount',
+            fieldtype: 'Section Break',
+            label: __('Discount Options')
+        },
+        {
+            fieldname: 'discount_percentage',
+            label: __('Discount (%)'),
+            fieldtype: 'Float',
+            default: initial_disc_pct,
+            description: __('Percentage discount on Selling Price')
+        },
+        {
+            fieldname: 'col_break_disc_1',
+            fieldtype: 'Column Break'
+        },
+        {
+            fieldname: 'discount_amount',
+            label: __('Discount Amount ({0})', [currency]),
+            fieldtype: 'Currency',
+            default: initial_disc_amt,
+            description: __('Flat discount per unit')
+        },
+        {
+            fieldname: 'col_break_disc_2',
+            fieldtype: 'Column Break'
+        },
+        {
+            fieldname: 'net_rate_html',
+            fieldtype: 'HTML'
         },
         {
             fieldname: 'section_free_scheme',
@@ -1257,7 +1329,20 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
         fields: fields,
         primary_action_label: __('Apply Price (Enter)'),
         primary_action: function (values) {
-            let selected_price = flt(dialog.get_value('final_price'));
+            let disc_info = compute_discount_values();
+            if (disc_info.error) {
+                frappe.msgprint({
+                    title: __('Invalid Discount'),
+                    indicator: 'red',
+                    message: disc_info.error
+                });
+                return;
+            }
+
+            let selected_price = flt(disc_info.base_price, rate_prec);
+            let apply_disc_pct = disc_info.disc_pct;
+            let apply_disc_amt = disc_info.disc_amt;
+            let apply_net_rate = flt(disc_info.net_rate, rate_prec);
             let selected_qty = flt(dialog.get_value('quantity')) || 1.0;
             let is_free_checked = Boolean(dialog.get_value('add_free_item'));
             let free_qty = is_free_checked ? flt(dialog.get_value('free_quantity')) : 0;
@@ -1266,11 +1351,14 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
                 dialog.fields_dict.override_min_price.$input.is(':checked')
             );
 
-            if (min_price > 0 && selected_price < min_price && !is_override) {
+            if (min_price > 0 && apply_net_rate < min_price && !is_override) {
+                let msg = apply_disc_amt > 0
+                    ? __('The net rate after discount ({0} {1}) is below the Minimum Selling Price ({0} {2}).<br><br>Please check <strong>"Override Minimum Selling Price"</strong> to authorize this price.', [currency, format_currency(apply_net_rate, currency), format_currency(min_price, currency)])
+                    : __('The selected price ({0} {1}) is below the Minimum Selling Price ({0} {2}).<br><br>Please check <strong>"Override Minimum Selling Price"</strong> to authorize this price.', [currency, format_currency(apply_net_rate, currency), format_currency(min_price, currency)]);
                 frappe.msgprint({
                     title: __('Price Below Minimum'),
                     indicator: 'red',
-                    message: __('The selected price ({0} {1}) is below the Minimum Selling Price ({0} {2}).<br><br>Please check <strong>"Override Minimum Selling Price"</strong> to authorize this price.', [currency, format_currency(selected_price, currency), format_currency(min_price, currency)])
+                    message: msg
                 });
                 return;
             }
@@ -1310,7 +1398,33 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
 
             // Mark applying state so programmatic child row updates do not trigger dialog recursively
             row.__spa_applying = true;
-            row.__custom_rate_applied = selected_price;
+            row.__custom_rate_applied = apply_net_rate;
+
+            function apply_pricing_to_row(target_cdt, target_cdn) {
+                let target_row = locals[target_cdt]?.[target_cdn];
+                if (!target_row) return;
+                if (target_row.margin_type || flt(target_row.margin_rate_or_amount) !== 0) {
+                    frappe.model.set_value(target_cdt, target_cdn, 'margin_type', '');
+                    frappe.model.set_value(target_cdt, target_cdn, 'margin_rate_or_amount', 0);
+                }
+                frappe.model.set_value(target_cdt, target_cdn, 'price_list_rate', selected_price);
+                if (apply_disc_pct > 0) {
+                    frappe.model.set_value(target_cdt, target_cdn, 'discount_percentage', apply_disc_pct);
+                    frappe.model.set_value(target_cdt, target_cdn, 'discount_amount', apply_disc_amt);
+                } else {
+                    frappe.model.set_value(target_cdt, target_cdn, 'discount_percentage', 0);
+                    frappe.model.set_value(target_cdt, target_cdn, 'discount_amount', apply_disc_amt);
+                }
+                frappe.model.set_value(target_cdt, target_cdn, 'rate', apply_net_rate);
+                target_row.__custom_rate_applied = apply_net_rate;
+            }
+
+            let disc_alert_suffix = '';
+            if (apply_disc_pct > 0) {
+                disc_alert_suffix = ` (Disc: ${apply_disc_pct}%, Net: ${currency} ${format_currency(apply_net_rate, currency)})`;
+            } else if (apply_disc_amt > 0) {
+                disc_alert_suffix = ` (Disc: ${currency} ${format_currency(apply_disc_amt, currency)}, Net: ${currency} ${format_currency(apply_net_rate, currency)})`;
+            }
 
             if (selected_serials.length > 0) {
                 // Serialized workflow: Create/populate Y rows with Qty 1 and respective serial_no
@@ -1324,10 +1438,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
                 if (frappe.meta.has_field(cdt, 'custom_free_qty')) {
                     frappe.model.set_value(cdt, cdn, 'custom_free_qty', is_free_checked ? free_qty : 0);
                 }
-                frappe.model.set_value(cdt, cdn, 'rate', selected_price);
-                frappe.model.set_value(cdt, cdn, 'price_list_rate', selected_price);
-                frappe.model.set_value(cdt, cdn, 'discount_percentage', 0);
-                frappe.model.set_value(cdt, cdn, 'discount_amount', 0);
+                apply_pricing_to_row(cdt, cdn);
 
                 if (frappe.meta.has_field(cdt, 'serial_no')) {
                     frappe.model.set_value(cdt, cdn, 'serial_no', selected_serials[0]);
@@ -1349,7 +1460,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
                     frappe.model.set_value(cdt, cdn, 'custom_mrp', mrp);
                 }
 
-                // 2. Add remaining (Y - 1) rows with identical price, batch, mrp, and next serial_no
+                // 2. Add remaining (Y - 1) rows with identical price, discount, batch, mrp, and next serial_no
                 for (let i = 1; i < Y; i++) {
                     let sn = selected_serials[i];
                     let new_row = frm.add_child('items', {
@@ -1362,9 +1473,12 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
                         qty: 1,
                         custom_billed_qty: 1,
                         custom_free_qty: 0,
-                        rate: selected_price,
+                        rate: apply_net_rate,
                         price_list_rate: selected_price,
-                        discount_percentage: 0,
+                        discount_percentage: apply_disc_pct,
+                        discount_amount: apply_disc_amt,
+                        margin_type: '',
+                        margin_rate_or_amount: 0,
                         serial_no: sn,
                         use_serial_batch_fields: 1,
                         batch_no: chosen_batch_name || row.batch_no || '',
@@ -1376,7 +1490,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
                         expense_account: row.expense_account || '',
                         cost_center: row.cost_center || ''
                     });
-                    new_row.__custom_rate_applied = selected_price;
+                    new_row.__custom_rate_applied = apply_net_rate;
                     new_row.__spa_applying = true;
                 }
 
@@ -1394,16 +1508,14 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
                 // Re-apply rates across created rows to protect against ERPNext async handlers
                 setTimeout(() => {
                     (frm.doc.items || []).forEach(it => {
-                        if (it.item_code === row.item_code && it.__custom_rate_applied) {
-                            frappe.model.set_value(it.doctype, it.name, 'rate', it.__custom_rate_applied);
-                            frappe.model.set_value(it.doctype, it.name, 'price_list_rate', it.__custom_rate_applied);
-                            frappe.model.set_value(it.doctype, it.name, 'discount_percentage', 0);
+                        if (it.item_code === row.item_code && it.__spa_applying && it.__custom_rate_applied !== undefined) {
+                            apply_pricing_to_row(it.doctype, it.name);
                         }
                     });
                     frm.refresh_field('items');
                 }, 300);
 
-                let alert_msg = `Created ${Y} item rows for Serial Nos: ${selected_serials.join(', ')} — Price: ${currency} ${format_currency(selected_price, currency)} each`;
+                let alert_msg = `Created ${Y} item rows for Serial Nos: ${selected_serials.join(', ')} — Price: ${currency} ${format_currency(selected_price, currency)}${disc_alert_suffix} each`;
                 frappe.show_alert({
                     message: __(alert_msg),
                     indicator: 'green'
@@ -1419,10 +1531,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
                     frappe.model.set_value(cdt, cdn, 'custom_free_qty', is_free_checked ? free_qty : 0);
                 }
 
-                frappe.model.set_value(cdt, cdn, 'rate', selected_price);
-                frappe.model.set_value(cdt, cdn, 'price_list_rate', selected_price);
-                frappe.model.set_value(cdt, cdn, 'discount_percentage', 0);
-                frappe.model.set_value(cdt, cdn, 'discount_amount', 0);
+                apply_pricing_to_row(cdt, cdn);
 
                 if (chosen_batch_name) {
                     frappe.model.set_value(cdt, cdn, 'batch_no', chosen_batch_name);
@@ -1450,12 +1559,11 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
                 recalculate_doc_total_qty(frm);
 
                 setTimeout(() => {
-                    frappe.model.set_value(cdt, cdn, 'rate', selected_price);
-                    frappe.model.set_value(cdt, cdn, 'price_list_rate', selected_price);
+                    apply_pricing_to_row(cdt, cdn);
                     recalculate_doc_total_qty(frm);
                 }, 300);
 
-                let alert_text = `Applied Batch ${chosen_clean_batch || chosen_batch_name || ''} — Price: ${currency} ${format_currency(selected_price, currency)} (Billed: ${selected_qty})`;
+                let alert_text = `Applied Batch ${chosen_clean_batch || chosen_batch_name || ''} — Price: ${currency} ${format_currency(selected_price, currency)}${disc_alert_suffix} (Billed: ${selected_qty})`;
                 if (is_free_checked && free_qty > 0) {
                     alert_text += ` + ${free_qty} Free`;
                 }
@@ -1798,7 +1906,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
         e.preventDefault();
         let picked_price = flt($(this).data('price'));
         dialog.set_value('final_price', picked_price);
-        update_validation_status();
+        sync_discount_on_price_change(picked_price);
     });
 
     // Last 5 Purchase Invoices Table
@@ -1856,10 +1964,125 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
     }
     dialog.fields_dict.purchase_history_html.$wrapper.html(purchase_history_html);
 
+    // Discount helpers (keeps ERPNext invariant: pct mode recomputes amt; amt mode keeps pct=0)
+    let is_syncing_discount = false;
+
+    function get_live_numeric(fieldname) {
+        let ctrl = dialog.fields_dict[fieldname];
+        if (!ctrl) return 0;
+        if (ctrl.$input && ctrl.$input.length) {
+            let raw = ctrl.$input.val();
+            if (raw === undefined || raw === null || String(raw).trim() === '') return 0;
+            return typeof ctrl.parse === 'function' ? flt(ctrl.parse(raw)) : flt(raw);
+        }
+        return flt(dialog.get_value(fieldname));
+    }
+
+    function set_dialog_field_silent(fieldname, val) {
+        let ctrl = dialog.fields_dict[fieldname];
+        if (!ctrl) return;
+        is_syncing_discount = true;
+        try {
+            ctrl.value = val;
+            ctrl.set_input(val);
+        } finally {
+            is_syncing_discount = false;
+        }
+    }
+
+    function compute_discount_values(price_override) {
+        let base_price = (price_override !== undefined && price_override !== null)
+            ? flt(price_override)
+            : get_live_numeric('final_price');
+        let raw_pct = get_live_numeric('discount_percentage');
+        let raw_amt = get_live_numeric('discount_amount');
+
+        let disc_pct = 0;
+        let disc_amt = 0;
+        let error = null;
+
+        if (active_disc_mode === 'pct') {
+            if (raw_pct < 0) {
+                error = __('Discount (%) cannot be negative.');
+            } else if (raw_pct > 100) {
+                error = __('Discount (%) cannot exceed 100%.');
+            }
+            disc_pct = flt(raw_pct, disc_pct_prec);
+            if (disc_pct > 0 && base_price > 0) {
+                disc_amt = flt((base_price * disc_pct) / 100, disc_amt_prec);
+            }
+        } else if (active_disc_mode === 'amt') {
+            if (raw_amt < 0) {
+                error = __('Discount Amount cannot be negative.');
+            } else if (raw_amt > base_price) {
+                error = __('Discount Amount ({0} {1}) cannot exceed Selling Price ({0} {2}).', [
+                    currency,
+                    format_currency(raw_amt, currency),
+                    format_currency(base_price, currency)
+                ]);
+            }
+            disc_amt = flt(raw_amt, disc_amt_prec);
+            disc_pct = 0;
+        } else {
+            if (raw_pct < 0) error = __('Discount (%) cannot be negative.');
+            else if (raw_amt < 0) error = __('Discount Amount cannot be negative.');
+        }
+
+        let net_rate = flt(base_price - disc_amt, rate_prec);
+        if (net_rate < 0 && !error) net_rate = 0;
+        let equiv_pct = (base_price > 0 && disc_amt > 0)
+            ? flt((disc_amt / base_price) * 100, 2)
+            : 0;
+
+        return {
+            base_price,
+            disc_pct,
+            disc_amt,
+            net_rate,
+            equiv_pct,
+            error
+        };
+    }
+
+    function sync_discount_on_price_change(price_override) {
+        if (active_disc_mode === 'pct') {
+            let pct = get_live_numeric('discount_percentage');
+            let base_p = (price_override !== undefined && price_override !== null)
+                ? flt(price_override)
+                : get_live_numeric('final_price');
+            let calc_amt = (pct > 0 && base_p > 0) ? flt((base_p * pct) / 100, disc_amt_prec) : 0;
+            set_dialog_field_silent('discount_amount', calc_amt);
+        }
+        update_validation_status(price_override);
+    }
+
+    function update_net_rate_preview(disc_info) {
+        if (!dialog.fields_dict.net_rate_html) return;
+        let $wrapper = dialog.fields_dict.net_rate_html.$wrapper;
+        let has_disc = disc_info.disc_amt > 0;
+        let sub_text = '';
+        if (has_disc) {
+            if (disc_info.disc_pct > 0) {
+                sub_text = `-${currency} ${format_currency(disc_info.disc_amt, currency)} (${disc_info.disc_pct}%)`;
+            } else {
+                sub_text = `-${currency} ${format_currency(disc_info.disc_amt, currency)} (~${disc_info.equiv_pct}%)`;
+            }
+        } else {
+            sub_text = __('No discount applied');
+        }
+        $wrapper.html(`
+            <div style="background: ${has_disc ? '#ecfdf5' : '#f8fafc'}; border: 1px solid ${has_disc ? '#6ee7b7' : '#e2e8f0'}; border-radius: 6px; padding: 8px 12px; margin-top: 2px; text-align: center;">
+                <div style="font-size: 10px; font-weight: 600; text-transform: uppercase; color: ${has_disc ? '#047857' : '#64748b'}; letter-spacing: 0.4px;">${__('Net Rate (After Disc.)')}</div>
+                <div style="font-size: 16px; font-weight: 700; color: ${disc_info.error ? '#b91c1c' : (has_disc ? '#065f46' : '#0f172a')}; margin-top: 2px;">${currency} ${format_currency(disc_info.net_rate, currency)}</div>
+                <div style="font-size: 11px; color: ${has_disc ? '#059669' : '#64748b'}; margin-top: 1px;">${sub_text}</div>
+            </div>
+        `);
+    }
+
     // Calculate Price from Margin
     function calculate_margin_price() {
         let m_type = dialog.get_value('margin_type');
-        let m_base = dialog.get_value('margin_base') || 'Avg Landed Price';
+        let m_base = dialog.get_value('margin_base') || 'Purchase Price';
         let m_val_raw = dialog.get_value('margin_value');
         if (m_val_raw === undefined || m_val_raw === null || m_val_raw === '') {
             return;
@@ -1876,8 +2099,10 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
             }
             calc_price = Math.round(calc_price * 100) / 100;
             dialog.set_value('final_price', calc_price);
+            sync_discount_on_price_change(calc_price);
+            return;
         }
-        update_validation_status();
+        sync_discount_on_price_change();
     }
 
     // Helper to get apply button reliably
@@ -1888,7 +2113,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
     }
 
     // Free Scheme Summary Updater (Single-Row Column Pattern)
-    function update_free_scheme_summary() {
+    function update_free_scheme_summary(disc_info) {
         let is_free_checked = Boolean(dialog.get_value('add_free_item'));
         let $wrapper = dialog.fields_dict.free_scheme_summary_html.$wrapper;
         if (!is_free_checked) {
@@ -1896,16 +2121,20 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
             return;
         }
 
+        let info = disc_info || compute_discount_values();
         let billed_qty = flt(dialog.get_value('quantity')) || 1.0;
         let free_qty = flt(dialog.get_value('free_quantity')) || 0;
-        let price = flt(dialog.get_value('final_price')) || 0;
+        let price = info.net_rate;
         let total_deducted = billed_qty + free_qty;
-        let total_billed_amount = billed_qty * price;
+        let total_billed_amount = flt(billed_qty * price, 2);
+        let disc_note = info.disc_amt > 0
+            ? ` (after ${info.disc_pct > 0 ? `${info.disc_pct}%` : `${currency} ${format_currency(info.disc_amt, currency)}`} disc.)`
+            : '';
 
         $wrapper.html(`
             <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; padding: 8px 12px; margin-top: 10px; font-size: 12px; color: #166534; line-height: 1.4;">
                 <strong>Free Scheme Breakdown (Single-Row Column Pattern):</strong><br>
-                • Customer Billed: <strong>${billed_qty} ${data.stock_uom || 'Nos'}</strong> @ ${currency} ${format_currency(price, currency)} = <strong>${currency} ${format_currency(total_billed_amount, currency)}</strong><br>
+                • Customer Billed: <strong>${billed_qty} ${data.stock_uom || 'Nos'}</strong> @ ${currency} ${format_currency(price, currency)}${disc_note} = <strong>${currency} ${format_currency(total_billed_amount, currency)}</strong><br>
                 • Free Quantity Column: <strong>+${free_qty} Free</strong> (Tracked in Free Qty column, standard rate & financials preserved)<br>
                 • <strong>Total Warehouse Stock Deducted: ${total_deducted} units</strong>
             </div>
@@ -1913,8 +2142,9 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
     }
 
     // Validation Status Updater
-    function update_validation_status() {
-        let current_final_price = flt(dialog.get_value('final_price'));
+    function update_validation_status(price_override) {
+        let disc_info = compute_discount_values(price_override);
+        let current_final_price = disc_info.net_rate;
         let is_override = Boolean(
             dialog.get_value('override_min_price') ||
             dialog.fields_dict.override_min_price.$input.is(':checked')
@@ -1923,14 +2153,28 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
         let $override_field = dialog.fields_dict.override_min_price.$wrapper;
         let $btn = get_apply_btn();
 
-        if (min_price > 0 && current_final_price < min_price) {
+        update_net_rate_preview(disc_info);
+
+        if (disc_info.error) {
+            $msg_wrapper.html(`
+                <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; padding: 8px 12px; margin-top: 10px; display: flex; align-items: center; gap: 8px;">
+                    <span style="font-size: 15px;">⚠️</span>
+                    <div style="font-size: 12px; color: #991b1b; font-weight: 500;">
+                        ${frappe.utils.escape_html(disc_info.error)}
+                    </div>
+                </div>
+            `);
+            $override_field.hide();
+            $btn.prop('disabled', true).css({ 'opacity': '0.5', 'cursor': 'not-allowed' });
+        } else if (min_price > 0 && current_final_price < min_price) {
             $override_field.show();
+            let rate_label = disc_info.disc_amt > 0 ? __('Net rate after discount') : __('Price');
             if (!is_override) {
                 $msg_wrapper.html(`
                     <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; padding: 8px 12px; margin-top: 10px; display: flex; align-items: center; gap: 8px;">
                         <span style="font-size: 15px;">⚠️</span>
                         <div style="font-size: 12px; color: #991b1b; font-weight: 500;">
-                            Price (${currency} ${format_currency(current_final_price, currency)}) is below Minimum Selling Price (${currency} ${format_currency(min_price, currency)}). Check <strong>Override Minimum Selling Price</strong> below to apply.
+                            ${rate_label} (${currency} ${format_currency(current_final_price, currency)}) is below Minimum Selling Price (${currency} ${format_currency(min_price, currency)}). Check <strong>Override Minimum Selling Price</strong> below to apply.
                         </div>
                     </div>
                 `);
@@ -1952,7 +2196,7 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
             $btn.prop('disabled', false).css({ 'opacity': '1', 'cursor': 'pointer' });
         }
 
-        update_free_scheme_summary();
+        update_free_scheme_summary(disc_info);
     }
 
     // Dynamic Batch Selection change listener
@@ -1985,7 +2229,29 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
         dialog.fields_dict.margin_base.$input.on('change', calculate_margin_price);
     }
     dialog.fields_dict.margin_value.$input.on('input change', calculate_margin_price);
-    dialog.fields_dict.final_price.$input.on('input change', update_validation_status);
+    dialog.fields_dict.final_price.$input.on('input change', function () {
+        sync_discount_on_price_change();
+    });
+    if (dialog.fields_dict.discount_percentage) {
+        dialog.fields_dict.discount_percentage.$input.on('input change', function () {
+            if (is_syncing_discount) return;
+            let pct = get_live_numeric('discount_percentage');
+            active_disc_mode = pct > 0 ? 'pct' : 'none';
+            let base_p = get_live_numeric('final_price');
+            let calc_amt = (pct > 0 && base_p > 0) ? flt((base_p * pct) / 100, disc_amt_prec) : 0;
+            set_dialog_field_silent('discount_amount', calc_amt);
+            update_validation_status();
+        });
+    }
+    if (dialog.fields_dict.discount_amount) {
+        dialog.fields_dict.discount_amount.$input.on('input change', function () {
+            if (is_syncing_discount) return;
+            let amt = get_live_numeric('discount_amount');
+            active_disc_mode = amt > 0 ? 'amt' : 'none';
+            set_dialog_field_silent('discount_percentage', 0);
+            update_validation_status();
+        });
+    }
     dialog.fields_dict.quantity.$input.on('input change', function () {
         update_validation_status();
         render_serial_selector();
@@ -2005,6 +2271,9 @@ function show_pricing_dialog(frm, cdt, cdn, data) {
     });
 
     dialog.show();
+    if (dialog.fields_dict.margin_base && !dialog.get_value('margin_base')) {
+        dialog.set_value('margin_base', 'Purchase Price');
+    }
     if (current_batch && dialog.fields_dict.selected_batch_no) {
         dialog.set_value('selected_batch_no', current_batch.name);
     }
